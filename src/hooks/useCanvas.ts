@@ -65,6 +65,7 @@ const nextCloneLabel = (label?: string): string | undefined => {
 export function useCanvas(
   lobbyId: string,
   isMestre: boolean,
+  isEsp: boolean,
   username: string,
   isCanvasVisible: boolean,
   refs: CanvasDomRefs,
@@ -94,9 +95,9 @@ export function useCanvas(
   const [panX, setPanX] = useState(0);
   const [panY, setPanY] = useState(0);
 
-  const playerAllowedTool = BASE_PLAYER_TOOLS.includes(tool) || (allowPlayerTokenMove && tool === "select");
-  const activeTool: CanvasTool = !isMestre && !playerAllowedTool ? "pan" : tool;
-  const activeSelImg = isMestre || allowPlayerTokenMove ? selImg : EMPTY_IDS;
+  const playerAllowedTool = !isEsp && (BASE_PLAYER_TOOLS.includes(tool) || (allowPlayerTokenMove && tool === "select"));
+  const activeTool: CanvasTool = isEsp ? "pan" : (!isMestre && !playerAllowedTool ? "pan" : tool);
+  const activeSelImg = isMestre || (!isEsp && allowPlayerTokenMove) ? selImg : EMPTY_IDS;
 
   const drawing = useRef(false);
   const fogging = useRef(false);
@@ -818,6 +819,7 @@ export function useCanvas(
     lastP.current = { x: p.x, y: p.y };
 
     if (toolRef.current === "ping") {
+      if (isEsp) return;
       const agora = Date.now();
       if (agora - lastPingTs.current < TEMPO_PING) return;
       lastPingTs.current = agora;
@@ -826,6 +828,7 @@ export function useCanvas(
     }
 
     if (toolRef.current === "ruler" || toolRef.current === "area") {
+      if (isEsp) return;
       e.preventDefault();
       measuring.current = true;
       const cx = Math.max(0, Math.min(p.x, MUNDO_W));
@@ -847,7 +850,7 @@ export function useCanvas(
     }
 
     if (!isMestre) {
-      if (toolRef.current === "select" && allowPlayerTokenMoveRef.current) {
+      if (!isEsp && toolRef.current === "select" && allowPlayerTokenMoveRef.current) {
         const ownToken = [...imagesRef.current]
           .reverse()
           .find(
@@ -928,7 +931,7 @@ export function useCanvas(
     const cx = Math.max(0, Math.min(p.x, MUNDO_W));
     const cy = Math.max(0, Math.min(p.y, MUNDO_H));
     linhaAtual.current = { tool: toolRef.current, color, brush, points: [{ x: cx, y: cy }] };
-  }, [brush, color, dispararPing, isMestre, obterPosicaoMundo, renderizarTelaCompleta, username]);
+  }, [brush, color, dispararPing, isEsp, isMestre, obterPosicaoMundo, renderizarTelaCompleta, username]);
 
   const onMove = useCallback((e: CanvasPointerEvent) => {
     if (isTouchEvent(e) && e.touches.length === 2) {

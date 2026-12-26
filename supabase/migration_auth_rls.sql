@@ -815,4 +815,247 @@ $$;
 revoke all on function public.criar_lobby_seguro(text, text, boolean, text, text, text) from public, anon;
 grant execute on function public.criar_lobby_seguro(text, text, boolean, text, text, text) to authenticated;
 
+-- 16. V4.1: Isolamento rigoroso de papéis (Mestre só Dono/Admin, Espectador leitura, salas privadas + Storage)
+alter table public.lobbies
+  add column if not exists allow_spectator_chat boolean not null default false;
+
+create table if not exists public.lobby_access (
+  lobby_id text not null references public.lobbies(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  granted_at bigint not null default (extract(epoch from now()) * 1000)::bigint,
+  primary key (lobby_id, user_id)
+);
+
+create index if not exists idx_lobby_access_user on public.lobby_access(user_id);
+
+alter table public.lobby_access enable row level security;
+
+drop policy if exists "lobby_access_select_own" on public.lobby_access;
+create policy "lobby_access_select_own"
+  on public.lobby_access for select
+  to authenticated
+  using (user_id = (select auth.uid()) or (select private.is_admin()));
+
+create or replace function private.can_access_lobby(p_lobby_id text)
+returns boolean
+language sql
+security definer
+stable
+set search_path = ''
+as $$
+  select exists (
+    select 1
+    from public.lobbies l
+    where l.id = p_lobby_id
+      and (
+        l.is_public = true
+        or l.owner_user_id = (select auth.uid())
+        or private.is_admin()
+        or exists (
+          select 1 from public.lobby_access a
+          where a.lobby_id = l.id
+            and a.user_id = (select auth.uid())
+        )
+      )
+  );
+$$;
+
+create or replace function private.can_be_mestre(p_lobby_id text)
+returns boolean
+language sql
+security definer
+stable
+set search_path = ''
+as $$
+  select private.is_admin()
+    or exists (
+      select 1 from public.lobbies l
+      where l.id = p_lobby_id
+        and l.owner_user_id = (select auth.uid())
+    );
+$$;
+
+revoke all on function private.can_access_lobby(text) from public, anon, authenticated;
+grant execute on function private.can_access_lobby(text) to authenticated;
+
+revoke all on function private.can_be_mestre(text) from public, anon, authenticated;
+grant execute on function private.can_be_mestre(text) to authenticated;
+
+create or replace function public.verificar_senha_lobby(
+  p_lobby_id text,
+  p_password text
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_is_public boolean;
+  v_owner_uid uuid;
+  v_hash text;
+  v_ok boolean := false;
+begin
+  if v_uid is null then
+    return false;
+  end if;
+
+  select is_public, owner_user_id
+    into v_is_public, v_owner_uid
+  from public.lobbies
+  where id = p_lobby_id;
+
+  if not found then
+    return false;
+  end if;
+
+  if v_is_public or v_owner_uid = v_uid or private.is_admin() then
+    return true;
+  end if;
+
+  select pw_hash into v_hash
+  from private.lobby_secrets
+  where lobby_id = p_lobby_id;
+
+  if v_hash is null then
+    v_ok := true;
+  else
+    v_ok := extensions.crypt(coalesce(p_password, ''), v_hash) = v_hash;
+  end if;
+
+  if v_ok then
+    insert into public.lobby_access (lobby_id, user_id, granted_at)
+    values (p_lobby_id, v_uid, (extract(epoch from now()) * 1000)::bigint)
+    on conflict (lobby_id, user_id)
+    do update set granted_at = excluded.granted_at;
+  end if;
+
+  return v_ok;
+end;
+$$;
+
+alter policy "members_insert_own" on public.members
+  with check (
+    (select auth.uid()) = user_id
+    and username = (select p.username from public.profiles p where p.id = (select auth.uid()))
+    and role in ('mestre', 'jogador', 'espectador')
+    and (select private.can_access_lobby(lobby_id))
+    and (role <> 'mestre' or (select private.can_be_mestre(lobby_id)))
+  );
+
+alter policy "members_update_own" on public.members
+  using ((select auth.uid()) = user_id)
+  with check (
+    (select auth.uid()) = user_id
+    and username = (select p.username from public.profiles p where p.id = (select auth.uid()))
+    and role in ('mestre', 'jogador', 'espectador')
+    and (select private.can_access_lobby(lobby_id))
+    and (role <> 'mestre' or (select private.can_be_mestre(lobby_id)))
+  );
+
+alter policy "canvas_select_authenticated" on public.canvas_state
+  using ((select private.can_access_lobby(lobby_id)));
+
+alter policy "combat_select_authenticated" on public.combat_state
+  using ((select private.can_access_lobby(lobby_id)));
+
+alter policy "lobby_notes_select_auth" on public.lobby_notes
+  using ((select private.can_access_lobby(lobby_id)));
+
+alter policy "lobby_scene_select_auth" on public.lobby_scene
+  using ((select private.can_access_lobby(lobby_id)));
+
+alter policy "lobby_notes_write_auth" on public.lobby_notes
+  using (
+    (select private.is_admin())
+    or exists (select 1 from public.lobbies l where l.id = lobby_id and l.owner_user_id = (select auth.uid()))
+    or exists (
+      select 1 from public.members m
+      where m.lobby_id = lobby_notes.lobby_id
+        and m.user_id = (select auth.uid())
+        and m.role in ('mestre', 'jogador')
+    )
+  )
+  with check (
+    (select private.is_admin())
+    or exists (select 1 from public.lobbies l where l.id = lobby_id and l.owner_user_id = (select auth.uid()))
+    or exists (
+      select 1 from public.members m
+      where m.lobby_id = lobby_notes.lobby_id
+        and m.user_id = (select auth.uid())
+        and m.role in ('mestre', 'jogador')
+    )
+  );
+
+alter policy "roll_logs_insert_own" on public.roll_logs
+  with check (
+    (select auth.uid()) = user_id
+    and (select private.can_access_lobby(lobby_id))
+    and (
+      (select private.can_be_mestre(lobby_id))
+      or exists (
+        select 1 from public.members m
+        where m.lobby_id = roll_logs.lobby_id
+          and m.user_id = (select auth.uid())
+          and m.role in ('mestre', 'jogador')
+      )
+    )
+  );
+
+alter policy "roll_logs_select_visible" on public.roll_logs
+  using (
+    (select private.can_access_lobby(lobby_id))
+    and (
+      not is_secret
+      or user_id = (select auth.uid())
+      or exists (
+        select 1 from public.members m
+        where m.lobby_id = roll_logs.lobby_id
+          and m.user_id = (select auth.uid())
+          and m.role = 'mestre'
+      )
+    )
+  );
+
+alter policy "canvas_images_update_auth" on storage.objects
+  using (
+    bucket_id = 'canvas_images'
+    and (
+      owner = (select auth.uid())
+      or (select private.is_admin())
+      or exists (
+        select 1 from public.lobbies l
+        where l.id = split_part(name, '/', 1)
+          and l.owner_user_id = (select auth.uid())
+      )
+    )
+  )
+  with check (
+    bucket_id = 'canvas_images'
+    and (
+      owner = (select auth.uid())
+      or (select private.is_admin())
+      or exists (
+        select 1 from public.lobbies l
+        where l.id = split_part(name, '/', 1)
+          and l.owner_user_id = (select auth.uid())
+      )
+    )
+  );
+
+alter policy "canvas_images_delete_auth" on storage.objects
+  using (
+    bucket_id = 'canvas_images'
+    and (
+      owner = (select auth.uid())
+      or (select private.is_admin())
+      or exists (
+        select 1 from public.lobbies l
+        where l.id = split_part(name, '/', 1)
+          and l.owner_user_id = (select auth.uid())
+      )
+    )
+  );
+
 commit;

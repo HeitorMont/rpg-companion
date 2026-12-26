@@ -575,7 +575,7 @@ const DiceRoller = memo(function DiceRoller({
             style={{ cursor: "pointer", width: "16px", height: "16px", accentColor: "#f59e0b" }}
           />
           <label htmlFor="secret-roll" style={{ color: "#94a3b8", fontSize: "13px", fontWeight: "bold", cursor: "pointer", userSelect: "none" }}>
-            🕵️ Rolagem Secreta (Apenas Mestre vê)
+            {isMestre ? "🕵️ Rolagem Secreta (Apenas você vê)" : "🕵️ Rolagem Secreta (Apenas você e o Mestre veem)"}
           </label>
         </div>
 

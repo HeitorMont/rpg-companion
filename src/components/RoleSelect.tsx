@@ -11,6 +11,7 @@ interface RoleSelectProps {
 
 export default function RoleSelect({ user, lobby, chars, onJoin, onCreateChar, onBack }: RoleSelectProps) {
   const isLobbyOwner = lobby.ownerUserId === user.id;
+  const canBeMestre = isLobbyOwner || user.isAdmin;
   const [role, setRole] = useState<Role>("jogador");
   const [selCharId, setSelCharId] = useState(chars[0]?.id || "");
   const effectiveCharId = selCharId && chars.some(c => c.id === selCharId) ? selCharId : (chars[0]?.id || "");
@@ -32,19 +33,23 @@ export default function RoleSelect({ user, lobby, chars, onJoin, onCreateChar, o
           // Filtra se o mestre deu sinal de vida nos últimos 40s e não sou eu mesmo
           const active = (data as MemberRow[]).some((m) => (Date.now() - m.ts < 40000) && m.username !== user.username);
           setMasterActive(active);
-          setRole(active ? "jogador" : (isLobbyOwner ? "mestre" : "jogador"));
+          setRole(active || !canBeMestre ? "jogador" : (isLobbyOwner ? "mestre" : "jogador"));
         } else {
-          setRole(isLobbyOwner ? "mestre" : "jogador");
+          setRole(canBeMestre && isLobbyOwner ? "mestre" : "jogador");
         }
       } catch {
-        setRole(isLobbyOwner ? "mestre" : "jogador");
+        setRole(canBeMestre && isLobbyOwner ? "mestre" : "jogador");
       }
     };
     checkActiveMaster();
-  }, [lobby.id, isLobbyOwner, user.username]);
+  }, [lobby.id, isLobbyOwner, canBeMestre, user.username]);
 
   const handleConfirm = async () => {
     setErr("");
+    if (role === "mestre" && !canBeMestre) {
+      setErr("Apenas o dono da mesa ou um Administrador pode assumir o papel de Mestre.");
+      return;
+    }
     if (role === "mestre" && masterActive) {
       setErr("O Trono do Mestre já está ocupado nesta sessão.");
       return;
@@ -108,7 +113,12 @@ export default function RoleSelect({ user, lobby, chars, onJoin, onCreateChar, o
         <div>
           <label style={{ color: "#9ca3af", fontSize: "11px", fontWeight: "bold", display: "block", marginBottom: "6px" }}>PAPEL NA MESA</label>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "8px" }}>
-            <button onClick={() => !masterActive && setRole("mestre")} disabled={masterActive} style={{ padding: "10px 4px", borderRadius: "8px", border: "none", background: role === "mestre" ? "#f59e0b" : "#111827", color: role === "mestre" ? "#111" : masterActive ? "#374151" : "#64748b", fontWeight: "bold", cursor: masterActive ? "not-allowed" : "pointer", fontSize: "12px", transition: "all .15s", opacity: masterActive ? 0.4 : 1 }}>
+            <button
+              onClick={() => canBeMestre && !masterActive && setRole("mestre")}
+              disabled={!canBeMestre || masterActive}
+              title={!canBeMestre ? "Apenas o dono da mesa ou Admin pode ser Mestre" : masterActive ? "Já há um Mestre ativo" : "Entrar como Mestre"}
+              style={{ padding: "10px 4px", borderRadius: "8px", border: "none", background: role === "mestre" ? "#f59e0b" : "#111827", color: role === "mestre" ? "#111" : (!canBeMestre || masterActive) ? "#374151" : "#64748b", fontWeight: "bold", cursor: (!canBeMestre || masterActive) ? "not-allowed" : "pointer", fontSize: "12px", transition: "all .15s", opacity: (!canBeMestre || masterActive) ? 0.4 : 1 }}
+            >
               👑 Mestre
             </button>
             <button onClick={() => setRole("jogador")} style={{ padding: "10px 4px", borderRadius: "8px", border: "none", background: role === "jogador" ? "#3b82f6" : "#111827", color: role === "jogador" ? "#fff" : "#64748b", fontWeight: "bold", cursor: "pointer", fontSize: "12px", transition: "all .15s" }}>
@@ -118,16 +128,21 @@ export default function RoleSelect({ user, lobby, chars, onJoin, onCreateChar, o
               👁️ Assistir
             </button>
           </div>
-          {masterActive && (
+          {!canBeMestre && (
+            <div style={{ color: "#94a3b8", fontSize: "11px", marginTop: "6px", fontStyle: "italic" }}>
+              *Apenas o criador da mesa ({lobby.ownerId}) ou um Administrador pode assumir como Mestre.
+            </div>
+          )}
+          {canBeMestre && masterActive && (
             <div style={{ color: "#ef4444", fontSize: "11px", marginTop: "6px", fontStyle: "italic" }}>
               *Já existe um Mestre comandando esta mesa atualmente.
             </div>
           )}
         </div>
 
-        {role === "mestre" && !isLobbyOwner && (
-          <div style={{ background: "#422006", border: "1px solid #f59e0b", borderRadius: "8px", padding: "10px", fontSize: "12px", color: "#f59e0b", lineHeight: "1.5" }}>
-            ⚠️ <strong>Nota de Copiloto:</strong> Você não é o criador original desta sala ({lobby.ownerId}). Certifique-se de que possui autorização do dono da mesa para assumir a coroa de Mestre nesta sessão.
+        {role === "mestre" && !isLobbyOwner && user.isAdmin && (
+          <div style={{ background: "rgba(168,85,247,0.16)", border: "1px solid rgba(168,85,247,0.45)", borderRadius: "8px", padding: "10px", fontSize: "12px", color: "#e9d5ff", lineHeight: "1.5" }}>
+            🛡️ <strong>Permissão de Administrador:</strong> Você está assumindo como Mestre em uma mesa criada por <strong>{lobby.ownerId}</strong>.
           </div>
         )}
 

@@ -329,7 +329,7 @@ export default function LobbyBrowser({
   const loadLobbiesData = useCallback(async () => {
     const { data, error } = await supabase
       .from("lobbies")
-      .select("id, name, owner_id, owner_user_id, is_public, created_at, system_name, description")
+      .select("id, name, owner_id, owner_user_id, is_public, created_at, system_name, description, allow_spectator_chat")
       .order("created_at", { ascending: false });
     if (error) throw error;
     if (!data) return null;
@@ -343,6 +343,7 @@ export default function LobbyBrowser({
       createdAt: l.created_at,
       systemName: l.system_name || "Sistema Próprio",
       description: l.description || "",
+      allowSpectatorChat: Boolean(l.allow_spectator_chat),
     }));
 
     const ids = mapped.map(l => l.id);
@@ -520,7 +521,22 @@ export default function LobbyBrowser({
     setErr("");
     if (!lob.isPublic && lob.ownerUserId !== user.id && !user.isAdmin) {
       const inputPw = joinPw[lob.id] || "";
-      if (!inputPw) { setErr("Digite a senha para entrar nesta sala."); return; }
+      if (!inputPw) {
+        // Verifica se o usuário já possui acesso validado anteriormente nesta sala privada
+        const { data: existingAccess } = await supabase
+          .from("lobby_access")
+          .select("lobby_id")
+          .eq("lobby_id", lob.id)
+          .eq("user_id", user.id)
+          .maybeSingle();
+        if (existingAccess) {
+          onEnterLobby(lob);
+          return;
+        }
+        setSearchQuery(lob.name);
+        setErr(`Digite a senha para entrar na sala privada "${sanitize(lob.name)}".`);
+        return;
+      }
       try {
         const { data: ok, error } = await supabase.rpc("verificar_senha_lobby", {
           p_lobby_id: lob.id,

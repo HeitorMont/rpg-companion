@@ -125,6 +125,7 @@ const AdminCanvasOverlay = memo(function AdminCanvasOverlay({
 interface CanvasToolbarProps {
   cv: ReturnType<typeof useCanvas>;
   isMestre: boolean;
+  isEsp: boolean;
   lobbyName: string;
   members: Member[];
   onTriggerFileUpload: () => void;
@@ -134,6 +135,7 @@ interface CanvasToolbarProps {
 const CanvasToolbar = memo(function CanvasToolbar({
   cv,
   isMestre,
+  isEsp,
   lobbyName,
   members,
   onTriggerFileUpload,
@@ -161,13 +163,17 @@ const CanvasToolbar = memo(function CanvasToolbar({
         { id: "ruler", icon: "📐", label: "Régua de Medição" },
         { id: "area", icon: "⭕", label: "Área de Magia (Raio)" },
       ]
-    : [
-        { id: "pan", icon: "✋", label: "Arrastar Mapa" },
-        ...(cv.allowPlayerTokenMove ? [{ id: "select" as CanvasTool, icon: "🖱️", label: "Mover Meu Token" }] : []),
-        { id: "ping", icon: "📍", label: "Sinalizar (Ping)" },
-        { id: "ruler", icon: "📐", label: "Régua de Medição" },
-        { id: "area", icon: "⭕", label: "Área de Magia (Raio)" },
-      ];
+    : isEsp
+      ? [
+          { id: "pan", icon: "✋", label: "Arrastar Mapa (Espectador)" },
+        ]
+      : [
+          { id: "pan", icon: "✋", label: "Arrastar Mapa" },
+          ...(cv.allowPlayerTokenMove ? [{ id: "select" as CanvasTool, icon: "🖱️", label: "Mover Meu Token" }] : []),
+          { id: "ping", icon: "📍", label: "Sinalizar (Ping)" },
+          { id: "ruler", icon: "📐", label: "Régua de Medição" },
+          { id: "area", icon: "⭕", label: "Área de Magia (Raio)" },
+        ];
 
   const hasSelection = cv.selImg.length > 0;
   const singleToken = cv.selImg.length === 1 ? cv.images.find(i => i.id === cv.selImg[0]) : null;
@@ -410,6 +416,7 @@ export default function GameScreen({
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [soundOn, setSoundOn] = useState(() => isSoundEnabled());
   const [scene, setScene] = useState<SceneState>(DEFAULT_SCENE);
+  const [allowSpectatorChat, setAllowSpectatorChat] = useState<boolean>(Boolean(lobby.allowSpectatorChat));
   const [activeHandout, setActiveHandout] = useState<HandoutPayload | null>(null);
 
   const sceneChanRef = useRef<RealtimeChannel | null>(null);
@@ -426,12 +433,23 @@ export default function GameScreen({
     let active = true;
     (async () => {
       try {
-        const { data } = await supabase
-          .from("lobby_scene")
-          .select("time_of_day, weather, day_count, show_banner")
-          .eq("lobby_id", lobby.id)
-          .maybeSingle();
-        if (!active || !data) return;
+        const [{ data }, { data: lobCfg }] = await Promise.all([
+          supabase
+            .from("lobby_scene")
+            .select("time_of_day, weather, day_count, show_banner")
+            .eq("lobby_id", lobby.id)
+            .maybeSingle(),
+          supabase
+            .from("lobbies")
+            .select("allow_spectator_chat")
+            .eq("id", lobby.id)
+            .maybeSingle(),
+        ]);
+        if (!active) return;
+        if (lobCfg && lobCfg.allow_spectator_chat !== undefined) {
+          setAllowSpectatorChat(Boolean(lobCfg.allow_spectator_chat));
+        }
+        if (!data) return;
         setScene({
           timeOfDay: (data.time_of_day as TimeOfDay) || "dia",
           weather: (data.weather as WeatherType) || "limpo",
@@ -455,6 +473,13 @@ export default function GameScreen({
     canal.on("broadcast", { event: "handout_show" }, (msg) => {
       const payload = msg.payload as HandoutPayload | undefined;
       if (payload?.imageUrl) setActiveHandout(payload);
+    });
+
+    canal.on("broadcast", { event: "spectator_chat_update" }, (msg) => {
+      const payload = msg.payload as { allowed?: boolean } | undefined;
+      if (payload?.allowed !== undefined) {
+        setAllowSpectatorChat(Boolean(payload.allowed));
+      }
     });
 
     canal.subscribe((status) => {
@@ -495,6 +520,24 @@ export default function GameScreen({
     }
   }, []);
 
+  const handleToggleSpectatorChat = useCallback((allowed: boolean) => {
+    setAllowSpectatorChat(allowed);
+    if (sceneChanRef.current) {
+      void sceneChanRef.current.send({ type: "broadcast", event: "spectator_chat_update", payload: { allowed } });
+    }
+    void supabase
+      .from("lobbies")
+      .update({ allow_spectator_chat: allowed })
+      .eq("id", lobby.id)
+      .then(({ error }) => {
+        if (error) {
+          showToast("Erro ao salvar permissão de chat.", "error");
+        } else {
+          showToast(allowed ? "Chat de espectadores liberado." : "Chat de espectadores silenciado.", "info");
+        }
+      });
+  }, [lobby.id, showToast]);
+
   const SIDE_TABS: ReadonlyArray<[string, string, string]> = isMestre
     ? [["dados", "🎲", "Dados"], ["combate", "⚔️", "Combate"], ["grupo", "📜", "Grupo"], ["diario", "📖", "Diário"], ["sessao", "👥", "Sessão"]]
     : isEsp
@@ -522,7 +565,7 @@ export default function GameScreen({
   const contRef = useRef<HTMLDivElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
-  const cv = useCanvas(lobby.id, isMestre, user.username, isCanvasVisible, { bgRef, drawRef, fgRef, contRef }, showToast);
+  const cv = useCanvas(lobby.id, isMestre, isEsp, user.username, isCanvasVisible, { bgRef, drawRef, fgRef, contRef }, showToast);
   const { setColor } = cv;
   const rollChannel = useRollChannel(lobby.id, user.id, user.username, isMestre);
 
@@ -601,6 +644,10 @@ export default function GameScreen({
   }, [lobby.id]);
 
   const handleSwitchRoleInsideGame = useCallback(async (newRole: Role, chosenCharId: string | null) => {
+    if (newRole === "mestre" && lobby.ownerUserId !== user.id && !user.isAdmin) {
+      showToast("Apenas o dono da mesa ou Admin pode assumir como Mestre.", "warning");
+      return;
+    }
     try {
       const timestamp = Date.now();
       const updatedMemberData = {
@@ -628,7 +675,7 @@ export default function GameScreen({
     } catch {
       showToast("Erro ao transmutar papel no servidor.", "error");
     }
-  }, [lobby.id, user.id, user.username, onUpdateMember, showToast]);
+  }, [lobby.id, lobby.ownerUserId, user.id, user.isAdmin, user.username, onUpdateMember, showToast]);
 
   const saveChar = useCallback(async (c: Character) => {
     await onSaveChar(c);
@@ -704,6 +751,7 @@ export default function GameScreen({
         <CombatTracker
           lobbyId={lobby.id}
           isMestre={isMestre}
+          isEsp={isEsp}
           username={user.username}
           activeChar={activeChar}
           members={members}
@@ -721,6 +769,7 @@ export default function GameScreen({
           lobbyId={lobby.id}
           username={user.username}
           isMestre={isMestre}
+          isEsp={isEsp}
           scene={scene}
           onUpdateScene={handleUpdateScene}
           onShowHandout={handleShowHandout}
@@ -734,6 +783,8 @@ export default function GameScreen({
           chars={chars}
           members={members}
           isAnotherMasterActive={isAnotherMasterActive}
+          allowSpectatorChat={allowSpectatorChat}
+          onToggleSpectatorChat={isMestre ? handleToggleSpectatorChat : undefined}
           onSwitchRole={handleSwitchRoleInsideGame}
           onLeave={onLeave}
         />
@@ -769,9 +820,11 @@ export default function GameScreen({
         )}
 
         <div style={{ marginLeft: "auto", display: "flex", alignItems: "center", gap: "6px" }}>
-          <button onClick={() => void handleCopyInvite()} title="Copiar link de convite direto para esta sala" style={{ background: "#0f172a", color: "#60a5fa", border: "1px solid #1e40af", borderRadius: "7px", padding: "4px 8px", cursor: "pointer", fontSize: "11px", fontWeight: "bold" }}>
-            🔗 Convite
-          </button>
+          {(lobby.isPublic || isMestre || lobby.ownerUserId === user.id || user.isAdmin) && (
+            <button onClick={() => void handleCopyInvite()} title="Copiar link de convite direto para esta sala" style={{ background: "#0f172a", color: "#60a5fa", border: "1px solid #1e40af", borderRadius: "7px", padding: "4px 8px", cursor: "pointer", fontSize: "11px", fontWeight: "bold" }}>
+              🔗 Convite
+            </button>
+          )}
           <button onClick={toggleSound} title={soundOn ? "Silenciar efeitos sonoros" : "Ativar efeitos sonoros"} style={{ background: "#0f172a", color: soundOn ? "#f59e0b" : "#64748b", border: "1px solid #334155", borderRadius: "7px", padding: "4px 7px", cursor: "pointer", fontSize: "12px" }}>
             {soundOn ? "🔊" : "🔇"}
           </button>
@@ -825,6 +878,7 @@ export default function GameScreen({
             <CanvasToolbar
               cv={cv}
               isMestre={isMestre}
+              isEsp={isEsp}
               lobbyName={lobby.name}
               members={members}
               onTriggerFileUpload={triggerFileUpload}
@@ -892,7 +946,10 @@ export default function GameScreen({
         hasNew={rollChannel.hasNew}
         onClear={rollChannel.clearRolls}
         onMarkRead={rollChannel.markRead}
-        onSendChat={raw => rollChannel.sendChatCommand(raw, speakerName)}
+        onSendChat={raw => rollChannel.sendChatCommand(raw, speakerName, { spectatorOnly: isEsp })}
+        canClear={isMestre}
+        canChat={!isEsp || allowSpectatorChat}
+        isSpectator={isEsp}
         visible={true}
         bottomOffset={isCanvasVisible ? "78px" : "18px"}
       />

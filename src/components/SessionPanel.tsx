@@ -11,12 +11,27 @@ interface SessionPanelProps {
   chars: Character[];
   members: Member[];
   isAnotherMasterActive: boolean;
+  allowSpectatorChat: boolean;
+  onToggleSpectatorChat?: (allowed: boolean) => void;
   onSwitchRole: (newRole: "mestre" | "jogador" | "espectador", chosenCharId: string | null) => Promise<void> | void;
   onLeave: () => void;
 }
 
-const SessionPanel = memo(function SessionPanel({ lobby, member, user, chars, members, isAnotherMasterActive, onSwitchRole, onLeave }: SessionPanelProps) {
+const SessionPanel = memo(function SessionPanel({
+  lobby,
+  member,
+  user,
+  chars,
+  members,
+  isAnotherMasterActive,
+  allowSpectatorChat,
+  onToggleSpectatorChat,
+  onSwitchRole,
+  onLeave,
+}: SessionPanelProps) {
   const { showToast } = useToast();
+  const canBeMestre = lobby.ownerUserId === user.id || user.isAdmin;
+  const masterDisabled = !canBeMestre || isAnotherMasterActive;
   return (
     <div style={{ maxWidth: "460px", margin: "0 auto" }}>
       <h2 style={{ color: "#f59e0b", fontFamily: "Georgia", margin: "0 0 14px" }}>👥 {lobby.name}</h2>
@@ -24,11 +39,19 @@ const SessionPanel = memo(function SessionPanel({ lobby, member, user, chars, me
       <div style={{ background: "#1e293b", borderRadius: "12px", padding: "14px", marginBottom: "14px", display: "grid", gap: "10px", border: "1px solid #334155" }}>
         <div style={{ color: "#64748b", fontSize: "11px", fontWeight: "bold" }}>⚡ TRANSMUTAR SEU PAPEL ATUAL</div>
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "6px" }}>
-          <button onClick={() => onSwitchRole("mestre", null)} disabled={isAnotherMasterActive} style={{ padding: "8px 2px", borderRadius: "6px", border: "none", background: member.role === "mestre" ? "#f59e0b" : "#111827", color: member.role === "mestre" ? "#111" : isAnotherMasterActive ? "#374151" : "#e2e8f0", fontSize: "12px", fontWeight: "bold", cursor: isAnotherMasterActive ? "not-allowed" : "pointer", opacity: isAnotherMasterActive ? 0.4 : 1 }}>👑 Mestre</button>
+          <button
+            onClick={() => !masterDisabled && onSwitchRole("mestre", null)}
+            disabled={masterDisabled}
+            title={!canBeMestre ? "Apenas o dono da mesa ou Admin pode assumir como Mestre" : isAnotherMasterActive ? "O Trono do Mestre já está ocupado" : "Assumir como Mestre"}
+            style={{ padding: "8px 2px", borderRadius: "6px", border: "none", background: member.role === "mestre" ? "#f59e0b" : "#111827", color: member.role === "mestre" ? "#111" : masterDisabled ? "#374151" : "#e2e8f0", fontSize: "12px", fontWeight: "bold", cursor: masterDisabled ? "not-allowed" : "pointer", opacity: masterDisabled ? 0.4 : 1 }}
+          >
+            👑 Mestre
+          </button>
           <button onClick={() => onSwitchRole("espectador", null)} style={{ padding: "8px 2px", borderRadius: "6px", border: "none", background: member.role === "espectador" ? "#a855f7" : "#111827", color: member.role === "espectador" ? "#fff" : "#e2e8f0", fontSize: "12px", fontWeight: "bold", cursor: "pointer" }}>👁️ Assistir</button>
           <button onClick={() => { if (chars.length > 0) onSwitchRole("jogador", member.charId || chars[0].id); else showToast("Forje um herói na Armaria primeiro!", "warning"); }} style={{ padding: "8px 2px", borderRadius: "6px", border: "none", background: member.role === "jogador" ? "#3b82f6" : "#111827", color: member.role === "jogador" ? "#fff" : "#e2e8f0", fontSize: "12px", fontWeight: "bold", cursor: "pointer" }}>⚔️ Jogador</button>
         </div>
-        {isAnotherMasterActive && <div style={{ color: "#f87171", fontSize: "11px", fontStyle: "italic", textAlign: "center" }}>⚠️ O Trono do Mestre já está ocupado.</div>}
+        {!canBeMestre && <div style={{ color: "#94a3b8", fontSize: "11px", fontStyle: "italic", textAlign: "center" }}>🔒 Apenas o dono da mesa ({lobby.ownerId}) ou Admin pode assumir como Mestre.</div>}
+        {canBeMestre && isAnotherMasterActive && <div style={{ color: "#f87171", fontSize: "11px", fontStyle: "italic", textAlign: "center" }}>⚠️ O Trono do Mestre já está ocupado.</div>}
         {member.role === "jogador" && chars.length > 1 && (
           <div style={{ display: "grid", gap: "4px", marginTop: "4px", borderTop: "1px solid #334155", paddingTop: "8px" }}>
             <label style={{ color: "#9ca3af", fontSize: "10px", fontWeight: "bold" }}>MUDAR DE HERÓI ATIVO:</label>
@@ -38,6 +61,27 @@ const SessionPanel = memo(function SessionPanel({ lobby, member, user, chars, me
           </div>
         )}
       </div>
+
+      {member.role === "mestre" && onToggleSpectatorChat && (
+        <div style={{ background: "#1e293b", borderRadius: "12px", padding: "14px", marginBottom: "14px", border: "1px solid #334155", display: "grid", gap: "8px" }}>
+          <div style={{ color: "#f59e0b", fontSize: "11px", fontWeight: "bold", letterSpacing: "0.4px" }}>🎛️ PERMISSÕES DA MESA</div>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", background: "#0f172a", padding: "10px 12px", borderRadius: "8px" }}>
+            <div>
+              <div style={{ fontSize: "13px", fontWeight: "bold", color: "#e2e8f0" }}>👁️ Chat de Espectadores</div>
+              <div style={{ fontSize: "11px", color: "#64748b" }}>
+                {allowSpectatorChat ? "Espectadores podem enviar mensagens de texto (sem /r ou /w)" : "Espectadores ficam em modo silencioso (somente leitura)"}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onToggleSpectatorChat(!allowSpectatorChat)}
+              style={{ background: allowSpectatorChat ? "#22c55e" : "#334155", color: allowSpectatorChat ? "#111" : "#cbd5e1", border: "none", borderRadius: "14px", padding: "5px 12px", fontSize: "11px", fontWeight: "bold", cursor: "pointer", flexShrink: 0 }}
+            >
+              {allowSpectatorChat ? "LIBERADO" : "SILENCIADO"}
+            </button>
+          </div>
+        </div>
+      )}
 
       <div style={{ background: "#1e293b", borderRadius: "12px", padding: "14px", marginBottom: "14px" }}>
         <div style={{ color: "#64748b", fontSize: "11px", fontWeight: "bold", marginBottom: "10px" }}>PARTICIPANTES ONLINE ({members.length})</div>

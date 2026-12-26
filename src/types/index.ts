@@ -94,6 +94,7 @@ export interface Lobby {
   createdAt: number;
   systemName?: string;
   description?: string;
+  allowSpectatorChat?: boolean;
 }
 
 export interface Member {
@@ -268,6 +269,7 @@ export interface LobbyRow {
   created_at: number;
   system_name?: string | null;
   description?: string | null;
+  allow_spectator_chat?: boolean | null;
 }
 
 export interface MemberRow {

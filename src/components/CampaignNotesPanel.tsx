@@ -11,6 +11,7 @@ interface CampaignNotesPanelProps {
   lobbyId: string;
   username: string;
   isMestre: boolean;
+  isEsp?: boolean;
   scene: SceneState;
   onUpdateScene: (next: SceneState) => void;
   onShowHandout: (payload: HandoutPayload) => void;
@@ -20,6 +21,7 @@ const CampaignNotesPanel = memo(function CampaignNotesPanel({
   lobbyId,
   username,
   isMestre,
+  isEsp = false,
   scene,
   onUpdateScene,
   onShowHandout,
@@ -261,20 +263,27 @@ const CampaignNotesPanel = memo(function CampaignNotesPanel({
       <div style={{ background: "#1e293b", border: "1px solid #334155", borderRadius: "12px", padding: "12px", display: "grid", gap: "8px" }}>
         <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
           <span style={{ color: "#f59e0b", fontSize: "12px", fontWeight: "bold" }}>📖 DIÁRIO COMPARTILHADO</span>
-          <button
-            type="button"
-            onClick={() => void handleSaveShared()}
-            disabled={savingShared}
-            style={{ background: "#22c55e", color: "#111", border: "none", borderRadius: "6px", padding: "4px 10px", fontSize: "11px", fontWeight: "bold", cursor: "pointer" }}
-          >
-            {savingShared ? "Salvando..." : "💾 Salvar"}
-          </button>
+          {isEsp ? (
+            <span style={{ fontSize: "10px", color: "#94a3b8", background: "#0f172a", border: "1px solid #334155", borderRadius: "10px", padding: "2px 8px" }}>
+              👁️ Somente leitura
+            </span>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void handleSaveShared()}
+              disabled={savingShared}
+              style={{ background: "#22c55e", color: "#111", border: "none", borderRadius: "6px", padding: "4px 10px", fontSize: "11px", fontWeight: "bold", cursor: "pointer" }}
+            >
+              {savingShared ? "Salvando..." : "💾 Salvar"}
+            </button>
+          )}
         </div>
         <textarea
-          style={{ ...I, minHeight: "140px", resize: "vertical", fontSize: "13px", lineHeight: 1.55 }}
+          style={{ ...I, minHeight: "140px", resize: "vertical", fontSize: "13px", lineHeight: 1.55, opacity: isEsp ? 0.85 : 1 }}
           value={sharedNotes}
-          onChange={e => setSharedNotes(e.target.value)}
-          placeholder="Pistas encontradas, missões ativas, NPCs conhecidos, resumo da última sessão..."
+          readOnly={isEsp}
+          onChange={e => !isEsp && setSharedNotes(e.target.value)}
+          placeholder={isEsp ? "Nenhuma anotação no diário da mesa ainda." : "Pistas encontradas, missões ativas, NPCs conhecidos, resumo da última sessão..."}
         />
       </div>
 

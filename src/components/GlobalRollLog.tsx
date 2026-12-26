@@ -9,6 +9,9 @@ interface GlobalRollLogProps {
   onClear: () => void;
   onMarkRead: () => void;
   onSendChat?: (rawText: string) => { ok: boolean; info?: string };
+  canClear?: boolean;
+  canChat?: boolean;
+  isSpectator?: boolean;
   visible?: boolean;
   bottomOffset?: string;
 }
@@ -19,6 +22,9 @@ export default function GlobalRollLog({
   onClear,
   onMarkRead,
   onSendChat,
+  canClear = false,
+  canChat = true,
+  isSpectator = false,
   visible = true,
   bottomOffset = "82px",
 }: GlobalRollLogProps) {
@@ -117,12 +123,13 @@ export default function GlobalRollLog({
             <span style={{ color: "#f59e0b", fontSize: "11px", fontWeight: "bold", letterSpacing: "0.5px" }}>
               📜 CHAT & LOG DE ROLAGENS ({rolls.length})
             </span>
-            {rolls.length > 0 && (
+            {canClear && rolls.length > 0 && (
               <button
                 onClick={onClear}
+                title="Limpar histórico de rolagens da sala"
                 style={{ background: "transparent", border: "none", color: "#94a3b8", cursor: "pointer", fontSize: "11px" }}
               >
-                Limpar
+                Limpar histórico
               </button>
             )}
           </div>
@@ -222,13 +229,13 @@ export default function GlobalRollLog({
             )}
           </div>
 
-          {onSendChat && (
+          {onSendChat && canChat ? (
             <div style={{ borderTop: "1px solid #1f2937", padding: "8px", background: "#0b1120", display: "flex", gap: "6px" }}>
               <input
                 value={chatText}
                 onChange={e => setChatText(e.target.value)}
                 onKeyDown={e => e.key === "Enter" && submitChat()}
-                placeholder="Falar, /r 2d6+3 ou /w mestre ..."
+                placeholder={isSpectator ? "Falar no chat como espectador..." : "Falar, /r 2d6+3 ou /w mestre ..."}
                 style={{ flex: 1, background: "#111827", border: "1px solid #334155", borderRadius: "8px", padding: "6px 10px", color: "#e2e8f0", fontSize: "12px" }}
               />
               <button
@@ -239,7 +246,11 @@ export default function GlobalRollLog({
                 ➤
               </button>
             </div>
-          )}
+          ) : isSpectator ? (
+            <div style={{ borderTop: "1px solid #1f2937", padding: "8px 12px", background: "#0b1120", color: "#64748b", fontSize: "11px", textAlign: "center" }}>
+              👁️ Modo espectador — chat silenciado pelo Mestre
+            </div>
+          ) : null}
         </div>
       )}
     </div>

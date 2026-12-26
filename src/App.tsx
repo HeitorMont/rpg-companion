@@ -114,7 +114,7 @@ export default function App() {
           window.history.replaceState({}, "", window.location.pathname);
           const { data: invData } = await supabase
             .from("lobbies")
-            .select("id, name, owner_id, owner_user_id, is_public, created_at, system_name, description")
+            .select("id, name, owner_id, owner_user_id, is_public, created_at, system_name, description, allow_spectator_chat")
             .eq("id", inviteLobbyId)
             .maybeSingle();
           if (active && invData) {
@@ -129,6 +129,7 @@ export default function App() {
                 createdAt: row.created_at,
                 systemName: row.system_name || "Sistema Próprio",
                 description: row.description || "",
+                allowSpectatorChat: Boolean(row.allow_spectator_chat),
               });
               setScreen("role");
               return;
@@ -145,25 +146,50 @@ export default function App() {
             if (cs.lobbyId && cs.username === username) {
               const { data: lobData } = await supabase
                 .from("lobbies")
-                .select("id, name, owner_id, owner_user_id, is_public, created_at, system_name, description")
+                .select("id, name, owner_id, owner_user_id, is_public, created_at, system_name, description, allow_spectator_chat")
                 .eq("id", cs.lobbyId)
                 .maybeSingle();
 
               if (active && lobData) {
                 const row = lobData as LobbyRow;
-                setLobby({
-                  id: row.id,
-                  name: row.name,
-                  ownerId: row.owner_id,
-                  ownerUserId: row.owner_user_id,
-                  isPublic: row.is_public,
-                  createdAt: row.created_at,
-                  systemName: row.system_name || "Sistema Próprio",
-                  description: row.description || "",
-                });
-                setMember(cs);
-                setScreen("game");
-                return;
+                const isAdminFlag = Boolean(profile?.is_admin);
+                const canBeMaster = row.owner_user_id === authUser.id || isAdminFlag;
+
+                let hasPrivateAccess = row.is_public || canBeMaster;
+                if (!hasPrivateAccess) {
+                  const { data: accessRow } = await supabase
+                    .from("lobby_access")
+                    .select("lobby_id")
+                    .eq("lobby_id", row.id)
+                    .eq("user_id", authUser.id)
+                    .maybeSingle();
+                  hasPrivateAccess = Boolean(accessRow);
+                }
+
+                if (hasPrivateAccess) {
+                  const restoredLobby: Lobby = {
+                    id: row.id,
+                    name: row.name,
+                    ownerId: row.owner_id,
+                    ownerUserId: row.owner_user_id,
+                    isPublic: row.is_public,
+                    createdAt: row.created_at,
+                    systemName: row.system_name || "Sistema Próprio",
+                    description: row.description || "",
+                    allowSpectatorChat: Boolean(row.allow_spectator_chat),
+                  };
+                  setLobby(restoredLobby);
+                  // Impede restauração forjada como Mestre para quem não é dono nem admin
+                  if (cs.role === "mestre" && !canBeMaster) {
+                    await window.storage.delete("rpg_cur");
+                    setScreen("role");
+                    return;
+                  }
+                  setMember(cs);
+                  setScreen("game");
+                  return;
+                }
+                await window.storage.delete("rpg_cur");
               }
             }
           }
@@ -293,7 +319,7 @@ export default function App() {
         window.history.replaceState({}, "", window.location.pathname);
         const { data: invData } = await supabase
           .from("lobbies")
-          .select("id, name, owner_id, owner_user_id, is_public, created_at")
+          .select("id, name, owner_id, owner_user_id, is_public, created_at, system_name, description, allow_spectator_chat")
           .eq("id", inviteLobbyId)
           .maybeSingle();
         if (invData) {
@@ -306,6 +332,9 @@ export default function App() {
               ownerUserId: row.owner_user_id,
               isPublic: row.is_public,
               createdAt: row.created_at,
+              systemName: row.system_name || "Sistema Próprio",
+              description: row.description || "",
+              allowSpectatorChat: Boolean(row.allow_spectator_chat),
             });
             setScreen("role");
             return;

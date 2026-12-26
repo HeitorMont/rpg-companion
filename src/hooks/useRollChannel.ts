@@ -75,8 +75,9 @@ export function useRollChannel(lobbyId: string, userId: string, username: string
           target === me ||
           isMestreRef.current;
         if (!canSee) return;
-      } else if (incoming.isSecret && !isMestreRef.current) {
-        return;
+      } else if (incoming.isSecret) {
+        const sender = (incoming.senderUsername || "").toLowerCase();
+        if (!isMestreRef.current && sender !== usernameRef.current) return;
       }
 
       setRolls(prev => {
@@ -153,9 +154,17 @@ export function useRollChannel(lobbyId: string, userId: string, username: string
     }
   }, [lobbyId, userId]);
 
-  const sendChatCommand = useCallback((rawInput: string, charName: string): { ok: boolean; info?: string } => {
+  const sendChatCommand = useCallback((
+    rawInput: string,
+    charName: string,
+    options?: { spectatorOnly?: boolean },
+  ): { ok: boolean; info?: string } => {
     const text = rawInput.trim();
     if (!text) return { ok: false };
+
+    if (options?.spectatorOnly && (text.startsWith("/r ") || text.startsWith("/roll ") || text.startsWith("/w "))) {
+      return { ok: false, info: "Espectadores podem enviar apenas mensagens de chat (sem /r ou /w)." };
+    }
 
     // Comando /r <fórmula> [rótulo]
     if (text.startsWith("/r ") || text.startsWith("/roll ")) {

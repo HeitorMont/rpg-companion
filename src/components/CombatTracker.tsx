@@ -19,6 +19,7 @@ const EMPTY_COMBAT: CombatState = {
 interface CombatTrackerProps {
   lobbyId: string;
   isMestre: boolean;
+  isEsp?: boolean;
   username: string;
   activeChar: Character | null | undefined;
   members: Member[];
@@ -31,6 +32,7 @@ const sortEntries = (entries: Combatant[]): Combatant[] =>
 const CombatTracker = memo(function CombatTracker({
   lobbyId,
   isMestre,
+  isEsp = false,
   username,
   activeChar,
   members,
@@ -302,7 +304,7 @@ const CombatTracker = memo(function CombatTracker({
             {combat.active ? `Combate ativo · Rodada ${combat.round}` : "Aguardando início do combate"}
           </div>
         </div>
-        {!isMestre && (
+        {!isMestre && !isEsp && (
           <button
             type="button"
             onClick={handlePlayerRollInitiative}
