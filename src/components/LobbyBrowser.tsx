@@ -7,7 +7,8 @@ import CharEditor from "./CharEditor";
 import AdminPanel from "./AdminPanel";
 import HelpCenter from "./HelpCenter";
 import AccountPanel from "./AccountPanel";
-import { ATTRS, CONDITIONS, I, bc, calcBarPct, getAttrBonus, getHpBarColor, getResourceMeta } from "../utils/constants";
+import { CONDITIONS, I, bc, calcBarPct, getAttrBonus, getHpBarColor, getResourceMeta } from "../utils/constants";
+import { RPG_SYSTEM_NAMES, getSystemPreset } from "../utils/rpgSystems";
 import { validateLobbyName, isValidLobbyId, sanitize } from "../utils/security";
 import { exportCharacterJson, parseImportedCharacterJson } from "../utils/charTransfer";
 import { isSoundEnabled, setSoundEnabled } from "../utils/soundFx";
@@ -27,15 +28,7 @@ type FilterType = "todas" | "ativas" | "publicas" | "privadas";
 type SortType = "atividade" | "nome" | "recente";
 type HubTab = "lobbies" | "chars" | "help" | "account" | "admin";
 
-const RPG_SYSTEMS = [
-  "Sistema Próprio",
-  "D&D 5e",
-  "Ordem Paranormal",
-  "Tormenta20",
-  "Call of Cthulhu",
-  "Pathfinder 2e",
-  "Vampiro: A Máscara",
-] as const;
+const RPG_SYSTEMS = RPG_SYSTEM_NAMES;
 
 const tempoRelativo = (ts: number): string => {
   const diff = Date.now() - ts;
@@ -1060,7 +1053,9 @@ export default function LobbyBrowser({
                 Nenhum herói forjado ainda. Clique em <strong>➕ Criar Personagem</strong> ou importe um arquivo JSON.
               </div>
             )}
-            {chars.map(c => (
+            {chars.map(c => {
+              const preset = getSystemPreset(c.systemName);
+              return (
               <div key={c.id} style={{ background: "#1e293b", border: "1.5px solid #334155", borderRadius: "12px", padding: "14px", marginBottom: "10px", display: "flex", gap: "12px" }}>
                 {delC === c.id ? (
                   <div style={{ display: "flex", alignItems: "center", gap: "10px", width: "100%" }}>
@@ -1077,7 +1072,18 @@ export default function LobbyBrowser({
                       <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "4px", flexWrap: "wrap" }}>
                         <span style={{ fontWeight: "bold", fontSize: "15px" }}>{sanitize(c.name)}</span>
                         <span style={{ background: "#0f172a", borderRadius: "10px", padding: "1px 8px", fontSize: "11px", color: "#f59e0b" }}>Nv.{c.nivel}</span>
+                        {c.systemName && c.systemName !== "Sistema Próprio" && (
+                          <span style={{ background: `${preset.accentColor}20`, border: `1px solid ${preset.accentColor}44`, borderRadius: "10px", padding: "1px 7px", fontSize: "10px", color: preset.accentColor, fontWeight: "bold" }}>
+                            🎲 {preset.shortBadge}
+                          </span>
+                        )}
                         {c.classe && <span style={{ fontSize: "12px", color: "#94a3b8" }}>{sanitize(c.classe)}</span>}
+                        {preset.hasDefense && typeof c.bonuses.ca === "number" && (
+                          <span style={{ fontSize: "11px", color: "#93c5fd", fontWeight: "bold" }}>🛡️ {preset.defenseLabel} {c.bonuses.ca}</span>
+                        )}
+                        {preset.hasSpeed && c.bonuses.speed && (
+                          <span style={{ fontSize: "11px", color: "#6ee7b7", fontWeight: "bold" }}>🏃 {c.bonuses.speed}</span>
+                        )}
                         {(c.gold ?? 0) > 0 && <span style={{ fontSize: "11px", color: "#fbbf24" }}>🪙 {c.gold}</span>}
                       </div>
                       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px", marginBottom: "6px" }}>
@@ -1109,7 +1115,7 @@ export default function LobbyBrowser({
                         </div>
                       )}
                       <div style={{ display: "flex", gap: "3px", flexWrap: "wrap" }}>
-                        {ATTRS.map(a => { const bv = getAttrBonus(c.bonuses, a.key); return <span key={a.key} style={{ background: "#0f172a", borderRadius: "4px", padding: "2px 5px", fontSize: "10px", color: bc(bv) }}>{a.short}: {bv >= 0 ? "+" : ""}{bv}</span>; })}
+                        {preset.attrs.map(a => { const bv = getAttrBonus(c.bonuses, a.key); return <span key={a.key} style={{ background: "#0f172a", borderRadius: "4px", padding: "2px 5px", fontSize: "10px", color: bc(bv) }}>{a.short}: {preset.quickRollDie === 100 ? bv : `${bv >= 0 ? "+" : ""}${bv}`}</span>; })}
                       </div>
                     </div>
                     <div style={{ display: "flex", flexDirection: "column", gap: "4px", minWidth: "38px", flexShrink: 0 }}>
@@ -1120,7 +1126,8 @@ export default function LobbyBrowser({
                   </>
                 )}
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
 

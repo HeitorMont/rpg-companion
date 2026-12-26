@@ -1,7 +1,8 @@
 // src/components/DiceRoller.tsx
 import { useState, useEffect, useRef, memo } from "react";
 import type { AdvMode, AttrKey, Character, RollBroadcast, RollRecord, Skill } from "../types";
-import { DICE, ATTRS, CONDITIONS, TC, TI, bc, calcBarPct, getAttrBonus, getHpBarColor, getResourceMeta } from "../utils/constants";
+import { DICE, CONDITIONS, TC, TI, bc, calcBarPct, getAttrBonus, getHpBarColor, getResourceMeta } from "../utils/constants";
+import { getSystemPreset } from "../utils/rpgSystems";
 import { parseDiceFormula, parseResourceCost, rollParsedFormula } from "../utils/diceFormula";
 import { playCritFailSound, playCritSound, playRollSound } from "../utils/soundFx";
 import { useToast } from "../hooks/useToast";
@@ -256,7 +257,7 @@ const DiceRoller = memo(function DiceRoller({
 
         const sumF = res.reduce((a, b) => a + b, 0);
         const totalF = sumF + tbFinal + fb;
-        const attrL = atk !== "none" ? (ATTRS.find(a => a.key === atk)?.short ?? null) : null;
+        const attrL = atk !== "none" ? (systemPreset.attrs.find(a => a.key === atk)?.short ?? null) : null;
         const isCrit = num === 1 && dt === 20 && res[0] === 20;
         const isFail = num === 1 && dt === 20 && res[0] === 1;
 
@@ -308,8 +309,82 @@ const DiceRoller = memo(function DiceRoller({
     }, 50);
   };
 
+  const systemPreset = getSystemPreset(activeChar?.systemName);
   const currentBpd = mb + (activeChar && atk !== "none" ? getAttrBonus(activeChar.bonuses, atk) : 0);
   const resMeta = activeChar ? getResourceMeta(activeChar.bonuses) : null;
+
+  // Rolagem rápida com 1 clique no atributo da ficha
+  const handleQuickAttrRoll = (key: AttrKey, shortLabel: string, fullLabel: string) => {
+    if (!activeChar || rolling) return;
+    const bonus = getAttrBonus(activeChar.bonuses, key);
+    const dieSides = systemPreset.quickRollDie;
+    const useAdv = dieSides === 20 ? advMode : "normal";
+
+    let kept: number;
+    let droppedRoll: number | null = null;
+    if (useAdv !== "normal") {
+      const r1 = Math.floor(Math.random() * 20) + 1;
+      const r2 = Math.floor(Math.random() * 20) + 1;
+      kept = useAdv === "advantage" ? Math.max(r1, r2) : Math.min(r1, r2);
+      droppedRoll = useAdv === "advantage" ? Math.min(r1, r2) : Math.max(r1, r2);
+    } else {
+      kept = Math.floor(Math.random() * dieSides) + 1;
+    }
+
+    const total = dieSides === 100 ? kept : kept + bonus;
+    const isCrit = dieSides === 20 && kept === 20;
+    const isFail = dieSides === 20 && kept === 1;
+    const id = Date.now();
+    const skillLabel = dieSides === 100
+      ? `Teste de ${fullLabel} (alvo ${bonus})`
+      : `Teste de ${fullLabel}`;
+
+    const record: RollRecord = {
+      id,
+      label: `1d${dieSides}`,
+      res: [kept],
+      mb: 0,
+      ab: dieSides === 100 ? 0 : bonus,
+      fb: 0,
+      bpd: dieSides === 100 ? 0 : bonus,
+      tb: dieSides === 100 ? 0 : bonus,
+      num: 1,
+      total,
+      attrL: shortLabel,
+      skillName: skillLabel,
+      advMode: useAdv,
+      droppedRoll,
+      isCrit,
+      isFail,
+      time: new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
+    };
+
+    setLastR(record);
+    setDispN(total);
+    setDispRes([kept]);
+    setHist(p => [record, ...p.slice(0, 14)]);
+
+    if (isCrit) playCritSound();
+    else if (isFail) playCritFailSound();
+    else playRollSound();
+
+    onSendRoll({
+      id,
+      charName: activeChar.name,
+      dice: `1d${dieSides}`,
+      res: [kept],
+      attr: shortLabel,
+      skillName: skillLabel,
+      advMode: useAdv,
+      droppedRoll,
+      total,
+      bpd: dieSides === 100 ? 0 : bonus,
+      fb: 0,
+      isCrit,
+      isCritFail: isFail,
+      isSecret,
+    });
+  };
 
   const quickBtnStyle: React.CSSProperties = {
     background: "#0f172a",
@@ -332,7 +407,22 @@ const DiceRoller = memo(function DiceRoller({
             )}
             <span style={{ fontWeight: "bold", fontSize: "15px" }}>{activeChar.name}</span>
             <span style={{ background: "#0f172a", borderRadius: "10px", padding: "1px 8px", fontSize: "11px", color: "#f59e0b" }}>Nv.{activeChar.nivel}</span>
+            {activeChar.systemName && activeChar.systemName !== "Sistema Próprio" && (
+              <span style={{ background: `${systemPreset.accentColor}20`, border: `1px solid ${systemPreset.accentColor}44`, borderRadius: "10px", padding: "1px 7px", fontSize: "10px", color: systemPreset.accentColor, fontWeight: "bold" }}>
+                {systemPreset.shortBadge}
+              </span>
+            )}
             {activeChar.classe && <span style={{ fontSize: "12px", color: "#94a3b8" }}>{activeChar.classe}</span>}
+            {systemPreset.hasDefense && typeof activeChar.bonuses.ca === "number" && (
+              <span style={{ background: "rgba(59,130,246,0.16)", border: "1px solid rgba(59,130,246,0.35)", borderRadius: "8px", padding: "1px 7px", fontSize: "11px", color: "#93c5fd", fontWeight: "bold" }}>
+                🛡️ {systemPreset.defenseLabel} {activeChar.bonuses.ca}
+              </span>
+            )}
+            {systemPreset.hasSpeed && activeChar.bonuses.speed && (
+              <span style={{ background: "rgba(16,185,129,0.14)", border: "1px solid rgba(16,185,129,0.3)", borderRadius: "8px", padding: "1px 7px", fontSize: "11px", color: "#6ee7b7", fontWeight: "bold" }}>
+                🏃 {activeChar.bonuses.speed}
+              </span>
+            )}
             {(activeChar.gold ?? 0) > 0 && <span style={{ marginLeft: "auto", fontSize: "11px", color: "#fbbf24", fontWeight: "bold" }}>🪙 {activeChar.gold}</span>}
           </div>
 
@@ -376,15 +466,28 @@ const DiceRoller = memo(function DiceRoller({
             )}
           </div>
 
-          <div style={{ display: "flex", gap: "3px", flexWrap: "wrap", marginBottom: "8px" }}>
-            {ATTRS.map(a => {
-              const val = getAttrBonus(activeChar.bonuses, a.key);
-              return (
-                <span key={a.key} style={{ background: "#0f172a", borderRadius: "4px", padding: "2px 5px", fontSize: "10px", color: bc(val) }}>
-                  {a.short}: {val >= 0 ? "+" : ""}{val}
-                </span>
-              );
-            })}
+          <div style={{ marginBottom: "8px" }}>
+            <div style={{ fontSize: "10px", color: "#64748b", marginBottom: "4px" }}>
+              Clique em um atributo para teste rápido (1d{systemPreset.quickRollDie}):
+            </div>
+            <div style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
+              {systemPreset.attrs.map(a => {
+                const val = getAttrBonus(activeChar.bonuses, a.key);
+                return (
+                  <button
+                    key={a.key}
+                    type="button"
+                    disabled={rolling}
+                    title={`Rolar teste rápido de ${a.label} (1d${systemPreset.quickRollDie}${systemPreset.quickRollDie === 100 ? "" : val >= 0 ? `+${val}` : val})`}
+                    onClick={() => handleQuickAttrRoll(a.key, a.short, a.label)}
+                    style={{ background: "#0f172a", border: "1px solid #334155", borderRadius: "6px", padding: "3px 7px", fontSize: "11px", color: "#e2e8f0", cursor: rolling ? "not-allowed" : "pointer", display: "inline-flex", alignItems: "center", gap: "4px" }}
+                  >
+                    <span style={{ fontWeight: "bold", color: "#cbd5e1" }}>{a.short}</span>
+                    <span style={{ fontWeight: "bold", color: bc(val) }}>{systemPreset.quickRollDie === 100 ? val : `${val >= 0 ? "+" : ""}${val}`}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {onQuickUpdateChar && (
@@ -491,7 +594,7 @@ const DiceRoller = memo(function DiceRoller({
           <label style={{ color: "#64748b", fontSize: "11px", fontWeight: "bold" }}>ATRIBUTO (bônus/dado)</label>
           <div style={{ display: "flex", gap: "5px", flexWrap: "wrap", marginTop: "8px" }}>
             <button onClick={() => setAtk("none")} style={{ background: atk === "none" ? "#f59e0b" : "#111827", color: atk === "none" ? "#111" : "#e2e8f0", border: `1px solid ${atk === "none" ? "#f59e0b" : "#374151"}`, borderRadius: "6px", padding: "4px 10px", cursor: "pointer", fontSize: "12px" }}>Nenhum</button>
-            {ATTRS.map(a => {
+            {systemPreset.attrs.map(a => {
               const bv = getAttrBonus(activeChar.bonuses, a.key);
               return (
                 <button key={a.key} onClick={() => setAtk(a.key)} style={{ background: atk === a.key ? "#f59e0b" : "#111827", color: atk === a.key ? "#111" : "#e2e8f0", border: `1px solid ${atk === a.key ? "#f59e0b" : "#374151"}`, borderRadius: "6px", padding: "4px 7px", cursor: "pointer", fontSize: "11px", display: "flex", gap: "3px", alignItems: "center" }}>

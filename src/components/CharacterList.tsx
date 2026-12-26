@@ -1,7 +1,8 @@
 // src/components/CharacterList.tsx
 import { useState, memo } from "react";
 import type { Character, Member, User } from "../types";
-import { ATTRS, CONDITIONS, bc, calcBarPct, getAttrBonus, getHpBarColor, getResourceMeta } from "../utils/constants";
+import { CONDITIONS, bc, calcBarPct, getAttrBonus, getHpBarColor, getResourceMeta } from "../utils/constants";
+import { getSystemPreset } from "../utils/rpgSystems";
 import { exportCharacterJson } from "../utils/charTransfer";
 import { useToast } from "../hooks/useToast";
 
@@ -28,6 +29,7 @@ const CharacterList = memo(function CharacterList({ chars, member, user, isMestr
         </div>
       )}
       {chars.map(c => {
+        const preset = getSystemPreset(c.systemName);
         const resMeta = getResourceMeta(c.bonuses);
         const activeConds = CONDITIONS.filter(cond => (c.conditions ?? []).includes(cond.id));
 
@@ -54,7 +56,18 @@ const CharacterList = memo(function CharacterList({ chars, member, user, isMestr
                   <div style={{ display: "flex", alignItems: "center", gap: "6px", marginBottom: "4px", flexWrap: "wrap" }}>
                     <span style={{ fontWeight: "bold", fontSize: "15px" }}>{c.name}</span>
                     <span style={{ background: "#0f172a", borderRadius: "10px", padding: "1px 8px", fontSize: "11px", color: "#f59e0b" }}>Nv.{c.nivel}</span>
+                    {c.systemName && c.systemName !== "Sistema Próprio" && (
+                      <span style={{ background: `${preset.accentColor}20`, border: `1px solid ${preset.accentColor}44`, borderRadius: "10px", padding: "1px 6px", fontSize: "10px", color: preset.accentColor, fontWeight: "bold" }}>
+                        {preset.shortBadge}
+                      </span>
+                    )}
                     {c.classe && <span style={{ fontSize: "12px", color: "#94a3b8" }}>{c.classe}</span>}
+                    {preset.hasDefense && typeof c.bonuses.ca === "number" && (
+                      <span style={{ fontSize: "10px", color: "#93c5fd", fontWeight: "bold" }}>🛡️ {preset.defenseLabel} {c.bonuses.ca}</span>
+                    )}
+                    {preset.hasSpeed && c.bonuses.speed && (
+                      <span style={{ fontSize: "10px", color: "#6ee7b7", fontWeight: "bold" }}>🏃 {c.bonuses.speed}</span>
+                    )}
                     {(c.gold ?? 0) > 0 && <span style={{ fontSize: "11px", color: "#fbbf24" }}>🪙 {c.gold}</span>}
                   </div>
                   <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px", marginBottom: "6px" }}>
@@ -85,11 +98,11 @@ const CharacterList = memo(function CharacterList({ chars, member, user, isMestr
                     </div>
                   )}
                   <div style={{ display: "flex", gap: "3px", flexWrap: "wrap" }}>
-                    {ATTRS.map(a => {
+                    {preset.attrs.map(a => {
                       const val = getAttrBonus(c.bonuses, a.key);
                       return (
                         <span key={a.key} style={{ background: "#0f172a", borderRadius: "4px", padding: "2px 5px", fontSize: "10px", color: bc(val) }}>
-                          {a.short}: {val >= 0 ? "+" : ""}{val}
+                          {a.short}: {preset.quickRollDie === 100 ? val : `${val >= 0 ? "+" : ""}${val}`}
                         </span>
                       );
                     })}

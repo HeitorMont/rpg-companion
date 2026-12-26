@@ -2,7 +2,8 @@
 import { useState, useRef } from "react";
 import type { ChangeEvent } from "react";
 import type { AttrKey, Bonuses, Character, InventoryItem, ResourceName, Skill } from "../types";
-import { I, ATTRS, CONDITIONS, getAttrBonus } from "../utils/constants";
+import { I, CONDITIONS, getAttrBonus, getResourceMeta } from "../utils/constants";
+import { RPG_SYSTEM_NAMES, getSystemPreset } from "../utils/rpgSystems";
 import { supabase } from "../lib/supabase";
 import { useToast } from "../hooks/useToast";
 
@@ -10,11 +11,34 @@ const fBon = (): Bonuses => ({ for: 0, des: 0, con: 0, int: 0, sab: 0, car: 0, s
 const mkId = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
 const fSkill = (): Skill => ({ id: mkId(), name: "", type: "ativa", description: "", cost: "", damage: "", cooldown: "" });
 const fItem = (): InventoryItem => ({ id: mkId(), name: "", qty: 1, equipped: false, notes: "" });
-const fChar = (own: string): Character => ({
-  id: mkId(), owner: own, name: "", classe: "", raca: "", nivel: 1,
-  hp: 10, hpMax: 10, vigor: 0, vigorMax: 0, bonuses: fBon(), skills: [], notes: "",
-  avatarUrl: "", inventory: [], gold: 0, conditions: [],
-});
+const fChar = (own: string, defaultSystemName?: string): Character => {
+  const preset = getSystemPreset(defaultSystemName);
+  return {
+    id: mkId(),
+    owner: own,
+    name: "",
+    systemName: preset.name,
+    classe: "",
+    raca: "",
+    nivel: 1,
+    hp: 10,
+    hpMax: 10,
+    vigor: 0,
+    vigorMax: 0,
+    bonuses: {
+      ...fBon(),
+      resourceName: preset.defaultResource,
+      ...(preset.hasDefense ? { ca: preset.defaultDefense } : {}),
+      ...(preset.hasSpeed ? { speed: preset.defaultSpeed } : {}),
+    },
+    skills: [],
+    notes: "",
+    avatarUrl: "",
+    inventory: [],
+    gold: 0,
+    conditions: [],
+  };
+};
 
 const SI = { ...I, padding: "6px 8px", fontSize: "13px" };
 
@@ -123,28 +147,53 @@ function InventoryEditor({
 interface CharEditorProps {
   char: Character | null;
   owner: string;
+  defaultSystemName?: string;
   onSave: (c: Character) => void;
   onCancel: () => void;
 }
 
-export default function CharEditor({ char, owner, onSave, onCancel }: CharEditorProps) {
+export default function CharEditor({ char, owner, defaultSystemName, onSave, onCancel }: CharEditorProps) {
   const { showToast } = useToast();
-  const [c, setC] = useState<Character>(() => ({
-    ...fChar(owner),
-    ...char,
-    bonuses: { ...fBon(), ...(char?.bonuses || {}) },
-    skills: char?.skills ?? [],
-    inventory: char?.inventory ?? [],
-    gold: char?.gold ?? 0,
-    conditions: char?.conditions ?? [],
-    avatarUrl: char?.avatarUrl ?? "",
-  }));
+  const [c, setC] = useState<Character>(() => {
+    const base = fChar(owner, char?.systemName || defaultSystemName);
+    return {
+      ...base,
+      ...char,
+      systemName: char?.systemName || base.systemName || "Sistema Próprio",
+      bonuses: { ...base.bonuses, ...(char?.bonuses || {}) },
+      skills: char?.skills ?? [],
+      inventory: char?.inventory ?? [],
+      gold: char?.gold ?? 0,
+      conditions: char?.conditions ?? [],
+      avatarUrl: char?.avatarUrl ?? "",
+    };
+  });
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [err, setErr] = useState("");
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
+  const preset = getSystemPreset(c.systemName);
+
   const setField = <K extends keyof Character>(k: K, v: Character[K]) => setC(p => ({ ...p, [k]: v }));
+
+  const handleSystemChange = (nextSystem: string) => {
+    const nextPreset = getSystemPreset(nextSystem);
+    setC(prev => {
+      const curRes = prev.bonuses.resourceName;
+      const keepRes = curRes && nextPreset.resourceOptions.includes(curRes);
+      return {
+        ...prev,
+        systemName: nextPreset.name,
+        bonuses: {
+          ...prev.bonuses,
+          resourceName: keepRes ? curRes : nextPreset.defaultResource,
+          ca: nextPreset.hasDefense ? (prev.bonuses.ca ?? nextPreset.defaultDefense) : prev.bonuses.ca,
+          speed: nextPreset.hasSpeed ? (prev.bonuses.speed ?? nextPreset.defaultSpeed) : prev.bonuses.speed,
+        },
+      };
+    });
+  };
 
   const setResourceName = (resourceName: ResourceName) =>
     setC(p => ({ ...p, bonuses: { ...p.bonuses, resourceName } }));
@@ -237,12 +286,17 @@ export default function CharEditor({ char, owner, onSave, onCancel }: CharEditor
       sob: resolveInt("attr_sob", getAttrBonus(c.bonuses, "sob")),
       sor: resolveInt("attr_sor", getAttrBonus(c.bonuses, "sor")),
       fe: resolveInt("attr_fe", getAttrBonus(c.bonuses, "fe")),
-      resourceName: c.bonuses.resourceName === "Mana" ? "Mana" : "Vigor",
+      resourceName: c.bonuses.resourceName && preset.resourceOptions.includes(c.bonuses.resourceName)
+        ? c.bonuses.resourceName
+        : preset.defaultResource,
+      ...(preset.hasDefense ? { ca: resolveInt("ca", c.bonuses.ca ?? preset.defaultDefense, 0) } : {}),
+      ...(preset.hasSpeed ? { speed: (c.bonuses.speed ?? preset.defaultSpeed).trim().slice(0, 16) } : {}),
     };
 
     onSave({
       ...c,
       name: trimmedName,
+      systemName: preset.name,
       classe: c.classe.trim(),
       raca: c.raca.trim(),
       nivel: resolveInt("nivel", c.nivel, 1),
@@ -258,7 +312,7 @@ export default function CharEditor({ char, owner, onSave, onCancel }: CharEditor
     });
   };
 
-  const isMana = c.bonuses.resourceName === "Mana";
+  const activeResourceMeta = getResourceMeta({ ...c.bonuses, resourceName: c.bonuses.resourceName ?? preset.defaultResource });
 
   return (
     <div style={{ background: "#1f2937", borderRadius: "12px", padding: "16px", maxWidth: "560px", margin: "0 auto", border: "1px solid #334155" }}>
@@ -270,6 +324,21 @@ export default function CharEditor({ char, owner, onSave, onCancel }: CharEditor
       )}
 
       <div style={{ display: "grid", gap: "12px" }}>
+        {/* Seletor de Sistema / Preset da Ficha */}
+        <div style={{ background: "#111827", border: `1px solid ${preset.accentColor}44`, borderRadius: "10px", padding: "10px 12px", display: "grid", gap: "6px" }}>
+          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
+            <label style={{ color: preset.accentColor, fontSize: "11px", fontWeight: "bold", letterSpacing: "0.5px" }}>🎲 SISTEMA / MODELO DA FICHA</label>
+            <span style={{ fontSize: "10px", color: "#64748b" }}>
+              {preset.attrs.length} atributos · teste rápido 1d{preset.quickRollDie}
+            </span>
+          </div>
+          <select style={{ ...I, fontSize: "13px", padding: "7px 10px" }} value={preset.name} onChange={e => handleSystemChange(e.target.value)}>
+            {RPG_SYSTEM_NAMES.map(name => (
+              <option key={name} value={name}>{name}</option>
+            ))}
+          </select>
+        </div>
+
         {/* Avatar + Nome */}
         <div style={{ display: "flex", gap: "12px", alignItems: "center" }}>
           <div
@@ -307,8 +376,11 @@ export default function CharEditor({ char, owner, onSave, onCancel }: CharEditor
           </div>
         </div>
 
-        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 70px", gap: "8px" }}>
-          {([["classe", "CLASSE", "Guerreiro"], ["raca", "RAÇA", "Humano"]] as const).map(([k, l, p]) => (
+        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 82px", gap: "8px" }}>
+          {([
+            ["classe", preset.classLabel, preset.classPlaceholder],
+            ["raca", preset.raceLabel, preset.racePlaceholder],
+          ] as const).map(([k, l, p]) => (
             <div key={k}>
               <label style={{ color: "#9ca3af", fontSize: "11px", fontWeight: "bold" }}>{l}</label>
               <input style={I} value={c[k]} onChange={e => setField(k, e.target.value)} placeholder={p} />
@@ -316,7 +388,7 @@ export default function CharEditor({ char, owner, onSave, onCancel }: CharEditor
           ))}
 
           <div>
-            <label style={{ color: "#9ca3af", fontSize: "11px", fontWeight: "bold" }}>NÍVEL</label>
+            <label style={{ color: "#9ca3af", fontSize: "11px", fontWeight: "bold" }}>{preset.levelLabel}</label>
             <input
               style={I}
               type="number"
@@ -328,18 +400,82 @@ export default function CharEditor({ char, owner, onSave, onCancel }: CharEditor
           </div>
         </div>
 
+        {/* Defesa / CA e Deslocamento (apenas para sistemas que utilizam) */}
+        {(preset.hasDefense || preset.hasSpeed) && (
+          <div style={{ display: "grid", gridTemplateColumns: preset.hasDefense && preset.hasSpeed ? "1fr 1fr" : "1fr", gap: "8px" }}>
+            {preset.hasDefense && (
+              <div>
+                <label style={{ color: "#60a5fa", fontSize: "11px", fontWeight: "bold" }}>🛡️ {preset.defenseLabel.toUpperCase()}</label>
+                <input
+                  style={I}
+                  type="number"
+                  min={0}
+                  value={drafts.ca ?? String(c.bonuses.ca ?? preset.defaultDefense)}
+                  onChange={e => {
+                    const raw = e.target.value;
+                    setDrafts(prev => ({ ...prev, ca: raw }));
+                    const parsed = parseInt(raw, 10);
+                    if (!Number.isNaN(parsed)) setC(p => ({ ...p, bonuses: { ...p.bonuses, ca: Math.max(0, parsed) } }));
+                  }}
+                  onBlur={() => {
+                    const raw = drafts.ca;
+                    clearDraft("ca");
+                    const parsed = raw !== undefined ? parseInt(raw, 10) : (c.bonuses.ca ?? preset.defaultDefense);
+                    setC(p => ({ ...p, bonuses: { ...p.bonuses, ca: Number.isNaN(parsed) || parsed < 0 ? 0 : parsed } }));
+                  }}
+                />
+              </div>
+            )}
+            {preset.hasSpeed && (
+              <div>
+                <label style={{ color: "#34d399", fontSize: "11px", fontWeight: "bold" }}>🏃 {preset.speedLabel}</label>
+                <input
+                  style={I}
+                  value={c.bonuses.speed ?? preset.defaultSpeed}
+                  onChange={e => setC(p => ({ ...p, bonuses: { ...p.bonuses, speed: e.target.value } }))}
+                  placeholder={preset.defaultSpeed || "9m"}
+                  maxLength={16}
+                />
+              </div>
+            )}
+          </div>
+        )}
+
         <div>
-          <div style={{ display: "flex", gap: "10px", alignItems: "center", marginBottom: "8px" }}>
-            <label style={{ color: "#9ca3af", fontSize: "11px", fontWeight: "bold" }}>ENERGIA:</label>
-            <button type="button" onClick={() => setResourceName("Vigor")} style={{ flex: 1, background: isMana ? "#111827" : "#f59e0b", color: isMana ? "#64748b" : "#111", border: isMana ? "1px solid #334155" : "none", borderRadius: "6px", padding: "6px", fontWeight: "bold", cursor: "pointer", fontSize: "12px" }}>⚡ Vigor</button>
-            <button type="button" onClick={() => setResourceName("Mana")} style={{ flex: 1, background: isMana ? "#3b82f6" : "#111827", color: isMana ? "#fff" : "#64748b", border: !isMana ? "1px solid #334155" : "none", borderRadius: "6px", padding: "6px", fontWeight: "bold", cursor: "pointer", fontSize: "12px" }}>💧 Mana</button>
+          <div style={{ display: "flex", gap: "8px", alignItems: "center", marginBottom: "8px", flexWrap: "wrap" }}>
+            <label style={{ color: "#9ca3af", fontSize: "11px", fontWeight: "bold" }}>RECURSO:</label>
+            {preset.resourceOptions.map(resName => {
+              const meta = getResourceMeta({ ...c.bonuses, resourceName: resName });
+              const active = activeResourceMeta.name === resName;
+              return (
+                <button
+                  key={resName}
+                  type="button"
+                  onClick={() => setResourceName(resName)}
+                  style={{
+                    flex: 1,
+                    minWidth: "84px",
+                    background: active ? meta.color : "#111827",
+                    color: active ? (resName === "Vigor" ? "#111" : "#fff") : "#64748b",
+                    border: active ? "none" : "1px solid #334155",
+                    borderRadius: "6px",
+                    padding: "6px",
+                    fontWeight: "bold",
+                    cursor: "pointer",
+                    fontSize: "12px",
+                  }}
+                >
+                  {meta.icon} {resName}
+                </button>
+              );
+            })}
           </div>
 
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: "8px" }}>
             {([
               ["hp", "❤️ HP"],
               ["hpMax", "MÁXIMO"],
-              ["vigor", isMana ? "💧 MANA" : "⚡ VIGOR"],
+              ["vigor", `${activeResourceMeta.icon} ${activeResourceMeta.name.toUpperCase()}`],
               ["vigorMax", "MÁXIMO"],
             ] as ReadonlyArray<[StatFieldKey, string]>).map(([k, l]) => (
               <div key={k}>
@@ -386,15 +522,17 @@ export default function CharEditor({ char, owner, onSave, onCancel }: CharEditor
           </div>
         </div>
 
-        {/* Atributos */}
+        {/* Atributos do Sistema */}
         <div>
-          <label style={{ color: "#f59e0b", fontSize: "13px", fontWeight: "bold", display: "block", marginBottom: "6px" }}>🎯 Bônus de Atributos</label>
+          <label style={{ color: "#f59e0b", fontSize: "13px", fontWeight: "bold", display: "block", marginBottom: "6px" }}>
+            🎯 Atributos ({preset.name})
+          </label>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: "6px" }}>
-            {ATTRS.map(a => {
+            {preset.attrs.map(a => {
               const currentVal = getAttrBonus(c.bonuses, a.key);
               const draftKey = `attr_${a.key}`;
               return (
-                <div key={a.key} style={{ background: "#111827", borderRadius: "8px", padding: "6px 4px", textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: "4px" }}>
+                <div key={a.key} title={a.label} style={{ background: "#111827", borderRadius: "8px", padding: "6px 4px", textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: "4px" }}>
                   <div style={{ color: "#f59e0b", fontSize: "11px", fontWeight: "bold" }}>{a.short}</div>
                   <div style={{ display: "flex", alignItems: "center", background: "#1f2937", borderRadius: "6px", border: "1px solid #374151", overflow: "hidden", width: "100%", justifyContent: "space-between" }}>
                     <button type="button" onClick={() => { clearDraft(draftKey); setAttrBonus(a.key, currentVal - 1); }} style={{ background: "transparent", color: "#9ca3af", border: "none", cursor: "pointer", fontWeight: "bold", padding: "4px 8px", fontSize: "16px" }}>−</button>

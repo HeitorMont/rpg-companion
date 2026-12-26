@@ -41,6 +41,7 @@ export default function App() {
           id: c.id,
           owner: c.owner,
           name: c.name,
+          systemName: c.system_name || "Sistema Próprio",
           classe: c.classe ?? "",
           raca: c.raca ?? "",
           nivel: c.nivel ?? 1,
@@ -237,6 +238,7 @@ export default function App() {
         user_id: user.id,
         owner: user.username,
         name: ch.name,
+        system_name: ch.systemName || "Sistema Próprio",
         classe: ch.classe,
         raca: ch.raca,
         nivel: ch.nivel,
@@ -307,7 +309,7 @@ export default function App() {
     <Suspense fallback={<LoadingFallback />}>
       <div style={{ background: "#0f172a", minHeight: "100vh", padding: "20px", fontFamily: "'Segoe UI',sans-serif" }}>
         <button onClick={() => setCreatingChar(false)} style={{ background: "transparent", color: "#64748b", border: "none", cursor: "pointer", marginBottom: "16px", fontSize: "14px" }}>← Voltar</button>
-        <CharEditor char={null} owner={user?.username || ""} onSave={async c => { await saveChar(c); setCreatingChar(false); }} onCancel={() => setCreatingChar(false)} />
+        <CharEditor char={null} owner={user?.username || ""} defaultSystemName={lobby?.systemName} onSave={async c => { await saveChar(c); setCreatingChar(false); }} onCancel={() => setCreatingChar(false)} />
       </div>
     </Suspense>
   );

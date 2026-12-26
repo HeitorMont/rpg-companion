@@ -13,6 +13,7 @@ export function exportCharacterJson(char: Character): void {
     exportedAt: new Date().toISOString(),
     character: {
       name: char.name,
+      systemName: char.systemName || "Sistema Próprio",
       classe: char.classe,
       raca: char.raca,
       nivel: char.nivel,
@@ -75,6 +76,7 @@ export function parseImportedCharacterJson(rawText: string, owner: string): Char
       id: mkId(),
       owner,
       name: src.name.trim().slice(0, 60),
+      systemName: typeof src.systemName === "string" && src.systemName.trim() ? src.systemName.trim() : "Sistema Próprio",
       classe: String(src.classe ?? "").slice(0, 40),
       raca: String(src.raca ?? "").slice(0, 40),
       nivel: Math.max(1, toInt(src.nivel, 1)),

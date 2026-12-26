@@ -2,7 +2,8 @@
 import { useState, useEffect, useCallback, memo } from "react";
 import type { Bonuses, Character, CharacterRow, Member } from "../types";
 import { supabase } from "../lib/supabase";
-import { ATTRS, CONDITIONS, bc, calcBarPct, getAttrBonus, getHpBarColor, getResourceMeta } from "../utils/constants";
+import { CONDITIONS, bc, calcBarPct, getAttrBonus, getHpBarColor, getResourceMeta } from "../utils/constants";
+import { getSystemPreset } from "../utils/rpgSystems";
 import { SkillPanel } from "./DiceRoller";
 
 const DEFAULT_BONUSES: Bonuses = {
@@ -18,6 +19,7 @@ const mapRow = (c: CharacterRow): Character => ({
   id: c.id,
   owner: c.owner,
   name: c.name,
+  systemName: c.system_name || "Sistema Próprio",
   classe: c.classe ?? "",
   raca: c.raca ?? "",
   nivel: c.nivel ?? 1,
@@ -107,6 +109,7 @@ const PartyPanel = memo(function PartyPanel({ members, onSpawnCharToken }: Party
         </div>
       ) : (
         displayedChars.map(c => {
+          const preset = getSystemPreset(c.systemName);
           const resMeta = getResourceMeta(c.bonuses);
           const isExp = expandedId === c.id;
           const activeConds = CONDITIONS.filter(cond => (c.conditions ?? []).includes(cond.id));
@@ -122,7 +125,18 @@ const PartyPanel = memo(function PartyPanel({ members, onSpawnCharToken }: Party
                     <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
                       <span style={{ fontWeight: "bold", fontSize: "15px", color: "#f8fafc" }}>{c.name}</span>
                       <span style={{ background: "#0f172a", borderRadius: "10px", padding: "1px 7px", fontSize: "11px", color: "#f59e0b" }}>Nv.{c.nivel}</span>
+                      {c.systemName && c.systemName !== "Sistema Próprio" && (
+                        <span style={{ background: `${preset.accentColor}20`, border: `1px solid ${preset.accentColor}44`, borderRadius: "10px", padding: "1px 6px", fontSize: "10px", color: preset.accentColor, fontWeight: "bold" }}>
+                          {preset.shortBadge}
+                        </span>
+                      )}
                       {c.classe && <span style={{ fontSize: "12px", color: "#94a3b8" }}>{c.classe}</span>}
+                      {preset.hasDefense && typeof c.bonuses.ca === "number" && (
+                        <span style={{ fontSize: "10px", color: "#93c5fd", fontWeight: "bold" }}>🛡️ {preset.defenseLabel} {c.bonuses.ca}</span>
+                      )}
+                      {preset.hasSpeed && c.bonuses.speed && (
+                        <span style={{ fontSize: "10px", color: "#6ee7b7", fontWeight: "bold" }}>🏃 {c.bonuses.speed}</span>
+                      )}
                     </div>
                     <div style={{ fontSize: "11px", color: "#64748b" }}>
                       @{c.owner}{c.raca ? ` · ${c.raca}` : ""}{(c.gold ?? 0) > 0 ? ` · 🪙 ${c.gold}` : ""}
@@ -178,11 +192,11 @@ const PartyPanel = memo(function PartyPanel({ members, onSpawnCharToken }: Party
               )}
 
               <div style={{ display: "flex", gap: "3px", flexWrap: "wrap" }}>
-                {ATTRS.map(a => {
+                {preset.attrs.map(a => {
                   const val = getAttrBonus(c.bonuses, a.key);
                   return (
                     <span key={a.key} style={{ background: "#0f172a", borderRadius: "4px", padding: "2px 5px", fontSize: "10px", color: bc(val) }}>
-                      {a.short}: {val >= 0 ? "+" : ""}{val}
+                      {a.short}: {preset.quickRollDie === 100 ? val : `${val >= 0 ? "+" : ""}${val}`}
                     </span>
                   );
                 })}

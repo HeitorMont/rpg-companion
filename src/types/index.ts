@@ -2,7 +2,16 @@
 
 export type AttrKey = "for" | "des" | "con" | "int" | "sab" | "car" | "sob" | "sor" | "fe";
 
-export type ResourceName = "Vigor" | "Mana";
+export type ResourceName =
+  | "Vigor"
+  | "Mana"
+  | "PE"
+  | "PM"
+  | "Sanidade"
+  | "Espaços"
+  | "Foco"
+  | "Vontade"
+  | "Sangue";
 
 export type Role = "mestre" | "jogador" | "espectador";
 
@@ -63,12 +72,15 @@ export interface Bonuses {
   sor: number;
   fe: number;
   resourceName?: ResourceName;
+  ca?: number;
+  speed?: string;
 }
 
 export interface Character {
   id: string;
   owner: string;
   name: string;
+  systemName?: string;
   classe: string;
   raca: string;
   nivel: number;
@@ -259,6 +271,7 @@ export interface CharacterRow {
   inventory?: InventoryItem[] | null;
   gold?: number | null;
   conditions?: string[] | null;
+  system_name?: string | null;
 }
 
 export interface LobbyRow {

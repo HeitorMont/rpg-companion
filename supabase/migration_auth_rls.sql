@@ -1126,4 +1126,8 @@ alter policy "roll_logs_select_visible" on public.roll_logs
 alter table public.lobbies
   add column if not exists show_npc_hp boolean not null default false;
 
+-- 19. V4.4: Sistema de RPG da ficha (presets por sistema)
+alter table public.characters
+  add column if not exists system_name text not null default 'Sistema Próprio';
+
 commit;

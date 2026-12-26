@@ -48,13 +48,26 @@ export const getAttrBonus = (bonuses: Bonuses | undefined | null, key: AttrKey):
   return typeof val === "number" && Number.isFinite(val) ? val : 0;
 };
 
+const RESOURCE_STYLE_MAP: Record<ResourceName, { icon: string; color: string }> = {
+  Vigor: { icon: "⚡", color: "#f59e0b" },
+  Mana: { icon: "💧", color: "#3b82f6" },
+  PE: { icon: "⚡", color: "#a855f7" },
+  PM: { icon: "💧", color: "#3b82f6" },
+  Sanidade: { icon: "🧠", color: "#10b981" },
+  Espaços: { icon: "✨", color: "#6366f1" },
+  Foco: { icon: "🔮", color: "#38bdf8" },
+  Vontade: { icon: "🧠", color: "#8b5cf6" },
+  Sangue: { icon: "🩸", color: "#dc2626" },
+};
+
 export const getResourceMeta = (
   bonuses: Bonuses | undefined | null,
 ): { name: ResourceName; icon: string; color: string } => {
-  const isMana = bonuses?.resourceName === "Mana";
-  return isMana
-    ? { name: "Mana", icon: "💧", color: "#3b82f6" }
-    : { name: "Vigor", icon: "⚡", color: "#f59e0b" };
+  const name = bonuses?.resourceName && bonuses.resourceName in RESOURCE_STYLE_MAP
+    ? bonuses.resourceName
+    : "Vigor";
+  const meta = RESOURCE_STYLE_MAP[name];
+  return { name, icon: meta.icon, color: meta.color };
 };
 
 export const calcBarPct = (current: number, max: number): number => {
