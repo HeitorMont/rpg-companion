@@ -25,3 +25,6 @@ dist-ssr
 
 # Chaves e Segredos de Ambiente
 .env
+
+# Estado local do Netlify CLI
+.netlify
