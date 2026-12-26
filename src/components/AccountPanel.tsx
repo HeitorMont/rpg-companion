@@ -1,6 +1,6 @@
 // src/components/AccountPanel.tsx
 import { useState, useRef } from "react";
-import type { ChangeEvent } from "react";
+import type { ChangeEvent, KeyboardEvent, MouseEvent } from "react";
 import type { User } from "../types";
 import { supabase } from "../lib/supabase";
 import { I } from "../utils/constants";
@@ -26,7 +26,14 @@ export default function AccountPanel({
   const { showToast } = useToast();
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [capsLockOn, setCapsLockOn] = useState(false);
   const [savingPw, setSavingPw] = useState(false);
+
+  const checkCapsLock = (e: KeyboardEvent<HTMLInputElement> | MouseEvent<HTMLInputElement>) => {
+    if (typeof e.getModifierState === "function") {
+      setCapsLockOn(e.getModifierState("CapsLock"));
+    }
+  };
   const [uploadingAvatar, setUploadingAvatar] = useState(false);
   const [soundOn, setSoundOn] = useState(() => isSoundEnabled());
   const avatarFileRef = useRef<HTMLInputElement | null>(null);
@@ -191,6 +198,9 @@ export default function AccountPanel({
             placeholder="Mínimo de 6 caracteres"
             autoComplete="new-password"
             maxLength={72}
+            onMouseDown={checkCapsLock}
+            onKeyUp={checkCapsLock}
+            onKeyDown={checkCapsLock}
           />
         </div>
 
@@ -204,8 +214,19 @@ export default function AccountPanel({
             placeholder="Repita a nova senha"
             autoComplete="new-password"
             maxLength={72}
-            onKeyDown={e => e.key === "Enter" && void handleChangePassword()}
+            onMouseDown={checkCapsLock}
+            onKeyUp={checkCapsLock}
+            onKeyDown={e => {
+              checkCapsLock(e);
+              if (e.key === "Enter") void handleChangePassword();
+            }}
           />
+          {capsLockOn && (
+            <div style={{ color: "#fbbf24", fontSize: "11px", fontWeight: "bold", marginTop: "6px", padding: "5px 8px", background: "rgba(245, 158, 11, 0.12)", border: "1px solid rgba(245, 158, 11, 0.35)", borderRadius: "6px", display: "flex", alignItems: "center", gap: "5px" }}>
+              <span>⇪</span>
+              <span>Caps Lock ativado</span>
+            </div>
+          )}
         </div>
 
         <button

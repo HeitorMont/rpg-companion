@@ -1,5 +1,6 @@
 // src/components/LoginScreen.tsx
 import { useState } from "react";
+import type { KeyboardEvent, MouseEvent } from "react";
 import type { User } from "../types";
 import { supabase } from "../lib/supabase";
 import { I } from "../utils/constants";
@@ -29,13 +30,22 @@ export default function LoginScreen({ onLogin }: LoginScreenProps) {
   const [confirmP, setConfirmP] = useState("");
   const [err, setErr] = useState("");
   const [loading, setLoading] = useState(false);
+  const [capsLockOn, setCapsLockOn] = useState(false);
+  const [showPw, setShowPw] = useState(false);
   const [createdUser, setCreatedUser] = useState<User | null>(null);
+
+  const checkCapsLock = (e: KeyboardEvent<HTMLInputElement> | MouseEvent<HTMLInputElement>) => {
+    if (typeof e.getModifierState === "function") {
+      setCapsLockOn(e.getModifierState("CapsLock"));
+    }
+  };
 
   const clearForm = () => {
     setU("");
     setP("");
     setConfirmP("");
     setErr("");
+    setShowPw(false);
     setCreatedUser(null);
   };
 
@@ -197,16 +207,37 @@ export default function LoginScreen({ onLogin }: LoginScreenProps) {
             </div>
             <div>
               <label style={{ color: "#9ca3af", fontSize: "11px", fontWeight: "bold", display: "block", marginBottom: "5px" }}>SENHA</label>
-              <input
-                type="password"
-                style={{ ...I, fontSize: "15px", padding: "10px 12px" }}
-                value={p}
-                onChange={e => setP(e.target.value)}
-                placeholder="••••••••"
-                autoComplete="current-password"
-                maxLength={72}
-                onKeyDown={e => e.key === "Enter" && handleLogin()}
-              />
+              <div style={{ position: "relative" }}>
+                <input
+                  type={showPw ? "text" : "password"}
+                  style={{ ...I, fontSize: "15px", padding: "10px 38px 10px 12px" }}
+                  value={p}
+                  onChange={e => setP(e.target.value)}
+                  placeholder="••••••••"
+                  autoComplete="current-password"
+                  maxLength={72}
+                  onMouseDown={checkCapsLock}
+                  onKeyUp={checkCapsLock}
+                  onKeyDown={e => {
+                    checkCapsLock(e);
+                    if (e.key === "Enter") void handleLogin();
+                  }}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPw(v => !v)}
+                  title={showPw ? "Ocultar senha" : "Mostrar senha"}
+                  style={{ position: "absolute", right: "8px", top: "50%", transform: "translateY(-50%)", background: "transparent", border: "none", color: "#94a3b8", cursor: "pointer", fontSize: "15px", padding: "2px 4px", lineHeight: 1 }}
+                >
+                  {showPw ? "🙈" : "👁️"}
+                </button>
+              </div>
+              {capsLockOn && (
+                <div style={{ color: "#fbbf24", fontSize: "11px", fontWeight: "bold", marginTop: "6px", padding: "5px 8px", background: "rgba(245, 158, 11, 0.12)", border: "1px solid rgba(245, 158, 11, 0.35)", borderRadius: "6px", display: "flex", alignItems: "center", gap: "5px" }}>
+                  <span>⇪</span>
+                  <span>Caps Lock ativado</span>
+                </div>
+              )}
             </div>
 
             {u.trim() && !err && (() => {
@@ -260,28 +291,52 @@ export default function LoginScreen({ onLogin }: LoginScreenProps) {
             </div>
             <div>
               <label style={{ color: "#9ca3af", fontSize: "11px", fontWeight: "bold", display: "block", marginBottom: "5px" }}>SENHA MÁGICA</label>
-              <input
-                type="password"
-                style={{ ...I, fontSize: "15px", padding: "10px 12px" }}
-                value={p}
-                onChange={e => setP(e.target.value)}
-                placeholder="Mínimo de 6 caracteres"
-                autoComplete="new-password"
-                maxLength={72}
-              />
+              <div style={{ position: "relative" }}>
+                <input
+                  type={showPw ? "text" : "password"}
+                  style={{ ...I, fontSize: "15px", padding: "10px 38px 10px 12px" }}
+                  value={p}
+                  onChange={e => setP(e.target.value)}
+                  placeholder="Mínimo de 6 caracteres"
+                  autoComplete="new-password"
+                  maxLength={72}
+                  onMouseDown={checkCapsLock}
+                  onKeyUp={checkCapsLock}
+                  onKeyDown={checkCapsLock}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPw(v => !v)}
+                  title={showPw ? "Ocultar senha" : "Mostrar senha"}
+                  style={{ position: "absolute", right: "8px", top: "50%", transform: "translateY(-50%)", background: "transparent", border: "none", color: "#94a3b8", cursor: "pointer", fontSize: "15px", padding: "2px 4px", lineHeight: 1 }}
+                >
+                  {showPw ? "🙈" : "👁️"}
+                </button>
+              </div>
             </div>
             <div>
               <label style={{ color: "#9ca3af", fontSize: "11px", fontWeight: "bold", display: "block", marginBottom: "5px" }}>CONFIRMAR SENHA</label>
               <input
-                type="password"
+                type={showPw ? "text" : "password"}
                 style={{ ...I, fontSize: "15px", padding: "10px 12px" }}
                 value={confirmP}
                 onChange={e => setConfirmP(e.target.value)}
                 placeholder="Repita a senha para validação"
                 autoComplete="new-password"
                 maxLength={72}
-                onKeyDown={e => e.key === "Enter" && handleRegister()}
+                onMouseDown={checkCapsLock}
+                onKeyUp={checkCapsLock}
+                onKeyDown={e => {
+                  checkCapsLock(e);
+                  if (e.key === "Enter") void handleRegister();
+                }}
               />
+              {capsLockOn && (
+                <div style={{ color: "#fbbf24", fontSize: "11px", fontWeight: "bold", marginTop: "6px", padding: "5px 8px", background: "rgba(245, 158, 11, 0.12)", border: "1px solid rgba(245, 158, 11, 0.35)", borderRadius: "6px", display: "flex", alignItems: "center", gap: "5px" }}>
+                  <span>⇪</span>
+                  <span>Caps Lock ativado</span>
+                </div>
+              )}
             </div>
 
             {err && (
