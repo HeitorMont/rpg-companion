@@ -325,9 +325,14 @@ const CanvasToolbar = memo(function CanvasToolbar({
                 <input type="range" min="40" max="240" value={cv.fogBrush} onChange={e => cv.setFogBrush(+e.target.value)} style={{ flex: 1, cursor: "pointer" }} />
                 <span style={{ fontSize: "11px", color: "#cbd5e1", minWidth: "28px" }}>{cv.fogBrush}</span>
               </div>
-              <button onClick={cv.resetFog} style={{ background: "#1c0a0a", color: "#f87171", border: "1px solid #ef444444", borderRadius: "7px", padding: "5px 8px", fontSize: "11px", fontWeight: "bold", cursor: "pointer" }}>
-                🌑 Cobrir Mapa Inteiro Novamente
-              </button>
+              <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px" }}>
+                <button onClick={cv.resetFog} style={{ background: "#1c0a0a", color: "#f87171", border: "1px solid #ef444444", borderRadius: "7px", padding: "6px 8px", fontSize: "11px", fontWeight: "bold", cursor: "pointer" }}>
+                  🌑 Cobrir Tudo
+                </button>
+                <button onClick={cv.revealAllFog} style={{ background: "rgba(34, 197, 94, 0.14)", color: "#4ade80", border: "1px solid rgba(34, 197, 94, 0.35)", borderRadius: "7px", padding: "6px 8px", fontSize: "11px", fontWeight: "bold", cursor: "pointer" }}>
+                  ☀️ Descobrir Tudo
+                </button>
+              </div>
             </>
           )}
         </div>

@@ -646,7 +646,20 @@ export function useCanvas(
 
   const resetFog = useCallback(() => {
     setFogReveals([]);
-  }, []);
+    onNotify?.("Mapa inteiro coberto pela névoa.", "info");
+  }, [onNotify]);
+
+  const revealAllFog = useCallback(() => {
+    setFogReveals([
+      {
+        id: mkId(),
+        mode: "reveal",
+        radius: Math.max(MUNDO_W, MUNDO_H),
+        points: [{ x: MUNDO_W / 2, y: MUNDO_H / 2 }],
+      },
+    ]);
+    onNotify?.("Mapa inteiro descoberto! Use 🌑 Ocultar se quiser esconder apenas alguma sala.", "info");
+  }, [onNotify]);
 
   const resetCamera = useCallback(() => {
     setZoom(1);
@@ -1262,6 +1275,7 @@ export function useCanvas(
     setFogEnabled,
     fogReveals,
     resetFog,
+    revealAllFog,
     deleteSelectedImages,
     updateSelectedImages,
     cloneSelectedImages,
