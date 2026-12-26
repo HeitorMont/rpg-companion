@@ -16,6 +16,7 @@ import type {
 } from "../types";
 import { useCanvas } from "../hooks/useCanvas";
 import { useRollChannel } from "../hooks/useRollChannel";
+import { useCombatChannel } from "../hooks/useCombatChannel";
 import { supabase } from "../lib/supabase";
 import CharEditor from "./CharEditor";
 import DiceRoller from "./DiceRoller";
@@ -482,6 +483,11 @@ export default function GameScreen({
       }
     });
 
+    canal.on("broadcast", { event: "lobby_deleted" }, () => {
+      showToast("Esta mesa foi encerrada pelo dono.", "warning");
+      onLeave();
+    });
+
     canal.subscribe((status) => {
       if (status === "SUBSCRIBED") sceneChanRef.current = canal;
     });
@@ -491,7 +497,7 @@ export default function GameScreen({
       sceneChanRef.current = null;
       void supabase.removeChannel(canal);
     };
-  }, [lobby.id]);
+  }, [lobby.id, onLeave, showToast]);
 
   const handleUpdateScene = useCallback((next: SceneState) => {
     setScene(next);
@@ -567,7 +573,8 @@ export default function GameScreen({
 
   const cv = useCanvas(lobby.id, isMestre, isEsp, user.username, isCanvasVisible, { bgRef, drawRef, fgRef, contRef }, showToast);
   const { setColor } = cv;
-  const rollChannel = useRollChannel(lobby.id, user.id, user.username, isMestre);
+  const rollChannel = useRollChannel(lobby.id, user.id, user.username, isMestre, activeChar?.name);
+  const combatChannel = useCombatChannel(lobby.id, isMestre, user.username, showToast);
 
   const cvColorRef = useRef(cv.color);
   useEffect(() => { cvColorRef.current = cv.color; }, [cv.color]);
@@ -592,7 +599,7 @@ export default function GameScreen({
           setColor(corParaEnviar);
           corDefinida.current = true;
         }
-        await supabase.from("members").upsert({
+        const { error: pingErr } = await supabase.from("members").upsert({
           lobby_id: lobby.id,
           user_id: user.id,
           username: user.username,
@@ -601,6 +608,14 @@ export default function GameScreen({
           ts: Date.now(),
           color: isMestre ? cvColorRef.current : corParaEnviar,
         });
+        if (pingErr) {
+          // Verifica se a mesa foi encerrada enquanto o usuário estava dentro
+          const { data: existsLob } = await supabase.from("lobbies").select("id").eq("id", lobby.id).maybeSingle();
+          if (!existsLob) {
+            showToast("Esta mesa foi encerrada pelo dono.", "warning");
+            onLeave();
+          }
+        }
       } catch (err) {
         console.warn("Falha no heartbeat de presença:", err);
       }
@@ -608,9 +623,9 @@ export default function GameScreen({
     void pingOnline();
     const iv = setInterval(() => { void pingOnline(); }, 20000);
     return () => clearInterval(iv);
-  }, [lobby.id, member, user.id, user.username, isMestre, setColor]);
+  }, [lobby.id, member, user.id, user.username, isMestre, setColor, onLeave, showToast]);
 
-  // Participantes ativos
+  // Participantes ativos (Realtime + expiração automática de quem fechou a aba)
   useEffect(() => {
     let active = true;
     const syncMembers = async () => {
@@ -637,8 +652,12 @@ export default function GameScreen({
     const canal = supabase.channel(`lobby_members:${lobby.id}`)
       .on("postgres_changes", { event: "*", schema: "public", table: "members", filter: `lobby_id=eq.${lobby.id}` }, () => { void syncMembers(); })
       .subscribe();
+    const pruneIv = setInterval(() => {
+      setMembers(prev => prev.filter(m => Date.now() - m.ts < 40000));
+    }, 15000);
     return () => {
       active = false;
+      clearInterval(pruneIv);
       void supabase.removeChannel(canal);
     };
   }, [lobby.id]);
@@ -749,7 +768,9 @@ export default function GameScreen({
       )}
       {activeTabId === "combate" && (
         <CombatTracker
-          lobbyId={lobby.id}
+          combat={combatChannel.combat}
+          onPersistCombat={combatChannel.persistCombat}
+          onSendPlayerInit={combatChannel.sendPlayerInit}
           isMestre={isMestre}
           isEsp={isEsp}
           username={user.username}

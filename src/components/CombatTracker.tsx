@@ -1,23 +1,18 @@
 // src/components/CombatTracker.tsx
-import { useState, useEffect, useRef, useCallback, memo } from "react";
-import type { RealtimeChannel } from "@supabase/supabase-js";
+import { useState, memo } from "react";
 import type { Character, Combatant, CombatState, Member, RollBroadcast } from "../types";
+import type { PlayerInitPayload } from "../hooks/useCombatChannel";
+import { EMPTY_COMBAT, sortCombatEntries } from "../hooks/useCombatChannel";
 import { supabase } from "../lib/supabase";
 import { I, CONDITIONS, getAttrBonus, getHpBarColor, calcBarPct } from "../utils/constants";
 import { useToast } from "../hooks/useToast";
-import { playTurnSound } from "../utils/soundFx";
 
 const mkId = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
 
-const EMPTY_COMBAT: CombatState = {
-  entries: [],
-  turnIndex: 0,
-  round: 1,
-  active: false,
-};
-
 interface CombatTrackerProps {
-  lobbyId: string;
+  combat: CombatState;
+  onPersistCombat: (next: CombatState) => void;
+  onSendPlayerInit: (payload: PlayerInitPayload) => void;
   isMestre: boolean;
   isEsp?: boolean;
   username: string;
@@ -26,11 +21,10 @@ interface CombatTrackerProps {
   onSendRoll: (payload: RollBroadcast) => void;
 }
 
-const sortEntries = (entries: Combatant[]): Combatant[] =>
-  [...entries].sort((a, b) => b.init - a.init || a.name.localeCompare(b.name, "pt-BR"));
-
 const CombatTracker = memo(function CombatTracker({
-  lobbyId,
+  combat,
+  onPersistCombat: persistCombat,
+  onSendPlayerInit,
   isMestre,
   isEsp = false,
   username,
@@ -39,101 +33,10 @@ const CombatTracker = memo(function CombatTracker({
   onSendRoll,
 }: CombatTrackerProps) {
   const { showToast } = useToast();
-  const [combat, setCombat] = useState<CombatState>(EMPTY_COMBAT);
   const [newName, setNewName] = useState("");
   const [newInit, setNewInit] = useState("10");
   const [newIsNpc, setNewIsNpc] = useState(true);
   const [newHp, setNewHp] = useState("20");
-
-  const channelRef = useRef<RealtimeChannel | null>(null);
-  const combatRef = useRef<CombatState>(EMPTY_COMBAT);
-
-  useEffect(() => {
-    combatRef.current = combat;
-  }, [combat]);
-
-  const persistCombat = useCallback((next: CombatState) => {
-    setCombat(next);
-    combatRef.current = next;
-    if (channelRef.current) {
-      void channelRef.current.send({ type: "broadcast", event: "combat_sync", payload: next });
-    }
-    void supabase
-      .from("combat_state")
-      .upsert({
-        lobby_id: lobbyId,
-        entries: next.entries,
-        turn_index: next.turnIndex,
-        round: next.round,
-        active: next.active,
-        ts: Date.now(),
-      })
-      .then(({ error }) => {
-        if (error) console.error("Erro ao salvar combate:", error);
-      });
-  }, [lobbyId]);
-
-  // Hidrata estado inicial do banco
-  useEffect(() => {
-    let alive = true;
-    (async () => {
-      try {
-        const { data } = await supabase
-          .from("combat_state")
-          .select("entries, turn_index, round, active")
-          .eq("lobby_id", lobbyId)
-          .maybeSingle();
-        if (!alive || !data) return;
-        setCombat({
-          entries: (data.entries as Combatant[] | null) ?? [],
-          turnIndex: data.turn_index ?? 0,
-          round: data.round ?? 1,
-          active: Boolean(data.active),
-        });
-      } catch (err) {
-        console.warn("Erro ao carregar estado de combate:", err);
-      }
-    })();
-    return () => { alive = false; };
-  }, [lobbyId]);
-
-  // Sincronização em tempo real + iniciativa enviada por jogadores
-  useEffect(() => {
-    const canal = supabase.channel(`mesa_combat_${lobbyId}`);
-
-    canal.on("broadcast", { event: "combat_sync" }, (msg) => {
-      const next = msg.payload as CombatState | undefined;
-      if (!next) return;
-      if (next.active && next.entries[next.turnIndex]?.ownerUsername === username) {
-        playTurnSound();
-      }
-      setCombat(next);
-    });
-
-    if (isMestre) {
-      canal.on("broadcast", { event: "player_init" }, (msg) => {
-        const incoming = msg.payload as { name: string; init: number; ownerUsername: string; charId?: string | null } | undefined;
-        if (!incoming) return;
-        const cur = combatRef.current;
-        const existing = cur.entries.find(e => e.ownerUsername === incoming.ownerUsername && !e.isNpc);
-        const updatedEntries = existing
-          ? cur.entries.map(e => (e.id === existing.id ? { ...e, name: incoming.name, init: incoming.init } : e))
-          : [...cur.entries, { id: mkId(), name: incoming.name, init: incoming.init, isNpc: false, ownerUsername: incoming.ownerUsername, charId: incoming.charId }];
-        persistCombat({ ...cur, entries: sortEntries(updatedEntries) });
-      });
-    }
-
-    canal.subscribe((status) => {
-      if (status === "SUBSCRIBED") {
-        channelRef.current = canal;
-      }
-    });
-
-    return () => {
-      channelRef.current = null;
-      void supabase.removeChannel(canal);
-    };
-  }, [lobbyId, isMestre, persistCombat, username]);
 
   const handleAddCombatant = () => {
     const name = newName.trim();
@@ -147,7 +50,7 @@ const CombatTracker = memo(function CombatTracker({
       isNpc: newIsNpc,
       ...(newIsNpc && hpVal > 0 ? { hp: hpVal, hpMax: hpVal } : {}),
     };
-    const nextEntries = sortEntries([...combat.entries, entry]);
+    const nextEntries = sortCombatEntries([...combat.entries, entry]);
     persistCombat({ ...combat, entries: nextEntries });
     setNewName("");
   };
@@ -207,7 +110,7 @@ const CombatTracker = memo(function CombatTracker({
       return;
     }
 
-    persistCombat({ ...combat, entries: sortEntries(updated) });
+    persistCombat({ ...combat, entries: sortCombatEntries(updated) });
     showToast(`${added} jogador(es) importado(s) para a iniciativa!`, "success");
   };
 
@@ -232,13 +135,12 @@ const CombatTracker = memo(function CombatTracker({
       isSecret: false,
     });
 
-    if (channelRef.current) {
-      void channelRef.current.send({
-        type: "broadcast",
-        event: "player_init",
-        payload: { name: charName, init: total, ownerUsername: username, charId: activeChar?.id ?? null },
-      });
-    }
+    onSendPlayerInit({
+      name: charName,
+      init: total,
+      ownerUsername: username,
+      charId: activeChar?.id ?? null,
+    });
 
     showToast(`🎲 Iniciativa de ${charName}: ${total} (d20=${d20}${des >= 0 ? `+${des}` : des})`, "success");
   };

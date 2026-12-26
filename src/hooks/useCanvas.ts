@@ -387,11 +387,11 @@ export function useCanvas(
     };
   }, [images, linhas, showGrid, fogEnabled, fogReveals, mapLocked, allowPlayerTokenMove, isMestre, lobbyId]);
 
-  // Canal de sincronia ao vivo (jogadores recebem atualizações + pings + movimento de tokens de jogador)
+  // Canal de sincronia ao vivo (mantém conexão ativa mesmo ao trocar de aba no mobile)
   useEffect(() => {
     let active = true;
 
-    if (!isMestre && isCanvasVisible) {
+    if (!isMestre) {
       (async () => {
         try {
           const { data } = await supabase
@@ -427,20 +427,21 @@ export function useCanvas(
         if (payload.mapLocked !== undefined) setMapLocked(payload.mapLocked);
         if (payload.allowPlayerTokenMove !== undefined) setAllowPlayerTokenMove(payload.allowPlayerTokenMove);
       });
-    } else {
-      canal.on("broadcast", { event: "player_token_move" }, (msg) => {
-        if (!allowPlayerTokenMoveRef.current) return;
-        const payload = msg.payload as { id: string; x: number; y: number; username: string } | undefined;
-        if (!payload) return;
-        setImages(prev =>
-          prev.map(img =>
-            img.id === payload.id && img.ownerUsername === payload.username
-              ? { ...img, x: payload.x, y: payload.y }
-              : img,
-          ),
-        );
-      });
     }
+
+    // Todos na sala aplicam movimento de token do jogador instantaneamente (Mestre persiste no banco)
+    canal.on("broadcast", { event: "player_token_move" }, (msg) => {
+      if (!allowPlayerTokenMoveRef.current) return;
+      const payload = msg.payload as { id: string; x: number; y: number; username: string } | undefined;
+      if (!payload) return;
+      setImages(prev =>
+        prev.map(img =>
+          img.id === payload.id && img.ownerUsername === payload.username
+            ? { ...img, x: payload.x, y: payload.y }
+            : img,
+        ),
+      );
+    });
 
     canal.on("broadcast", { event: "canvas_ping" }, (msg) => {
       const payload = msg.payload as PingObj | undefined;
@@ -463,7 +464,7 @@ export function useCanvas(
       }
       void supabase.removeChannel(canal);
     };
-  }, [isMestre, isCanvasVisible, lobbyId]);
+  }, [isMestre, lobbyId]);
 
   // ResizeObserver
   useEffect(() => {
@@ -986,16 +987,18 @@ export function useCanvas(
         const dx = p.x - lastP.current.x;
         const dy = p.y - lastP.current.y;
         const movedId = selImgRef.current[0];
-        if (movedId && startTokenPos.current[movedId]) {
-          let nextX = 0;
-          let nextY = 0;
+        const targetImg = movedId
+          ? imagesRef.current.find(img => img.id === movedId && img.ownerUsername === username)
+          : undefined;
+        if (movedId && targetImg && startTokenPos.current[movedId]) {
+          const nextX = Math.max(0, Math.min(Math.round(startTokenPos.current[movedId].x + dx), MUNDO_W - targetImg.w));
+          const nextY = Math.max(0, Math.min(Math.round(startTokenPos.current[movedId].y + dy), MUNDO_H - targetImg.h));
           setImages(prev =>
-            prev.map(img => {
-              if (img.id !== movedId || img.ownerUsername !== username) return img;
-              nextX = Math.max(0, Math.min(Math.round(startTokenPos.current[movedId].x + dx), MUNDO_W - img.w));
-              nextY = Math.max(0, Math.min(Math.round(startTokenPos.current[movedId].y + dy), MUNDO_H - img.h));
-              return { ...img, x: nextX, y: nextY };
-            }),
+            prev.map(img =>
+              img.id === movedId && img.ownerUsername === username
+                ? { ...img, x: nextX, y: nextY }
+                : img,
+            ),
           );
           if (broadcastRef.current && Date.now() - lastPlayerMoveSent.current > 60) {
             lastPlayerMoveSent.current = Date.now();

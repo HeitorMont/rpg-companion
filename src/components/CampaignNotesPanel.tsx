@@ -28,6 +28,8 @@ const CampaignNotesPanel = memo(function CampaignNotesPanel({
 }: CampaignNotesPanelProps) {
   const { showToast } = useToast();
   const [sharedNotes, setSharedNotes] = useState("");
+  const [sharedDirty, setSharedDirty] = useState(false);
+  const [pendingRemote, setPendingRemote] = useState<{ text: string; by: string } | null>(null);
   const [secretNotes, setSecretNotes] = useState("");
   const [savingShared, setSavingShared] = useState(false);
   const [savingSecret, setSavingSecret] = useState(false);
@@ -37,6 +39,11 @@ const CampaignNotesPanel = memo(function CampaignNotesPanel({
   const [uploadingHandout, setUploadingHandout] = useState(false);
   const handoutFileRef = useRef<HTMLInputElement | null>(null);
   const notesChanRef = useRef<RealtimeChannel | null>(null);
+  const sharedDirtyRef = useRef(false);
+
+  useEffect(() => {
+    sharedDirtyRef.current = sharedDirty;
+  }, [sharedDirty]);
 
   // Carrega diário compartilhado + notas secretas do Mestre
   useEffect(() => {
@@ -50,6 +57,8 @@ const CampaignNotesPanel = memo(function CampaignNotesPanel({
           .maybeSingle();
         if (active && shared) {
           setSharedNotes((shared.shared_notes as string) ?? "");
+          setSharedDirty(false);
+          setPendingRemote(null);
         }
         if (isMestre) {
           const { data: gm } = await supabase
@@ -68,9 +77,13 @@ const CampaignNotesPanel = memo(function CampaignNotesPanel({
 
     const canal = supabase.channel(`mesa_notes_${lobbyId}`);
     canal.on("broadcast", { event: "shared_notes_sync" }, (msg) => {
-      const payload = msg.payload as { text?: string } | undefined;
-      if (payload?.text !== undefined) {
+      const payload = msg.payload as { text?: string; by?: string } | undefined;
+      if (payload?.text === undefined) return;
+      if (isEsp || !sharedDirtyRef.current) {
         setSharedNotes(payload.text);
+        setPendingRemote(null);
+      } else {
+        setPendingRemote({ text: payload.text, by: payload.by || "outro jogador" });
       }
     });
     canal.subscribe((status) => {
@@ -82,7 +95,7 @@ const CampaignNotesPanel = memo(function CampaignNotesPanel({
       notesChanRef.current = null;
       void supabase.removeChannel(canal);
     };
-  }, [lobbyId, isMestre]);
+  }, [lobbyId, isMestre, isEsp]);
 
   const handleSaveShared = async () => {
     setSavingShared(true);
@@ -94,11 +107,13 @@ const CampaignNotesPanel = memo(function CampaignNotesPanel({
         ts: Date.now(),
       });
       if (error) throw error;
+      setSharedDirty(false);
+      setPendingRemote(null);
       if (notesChanRef.current) {
         void notesChanRef.current.send({
           type: "broadcast",
           event: "shared_notes_sync",
-          payload: { text: sharedNotes },
+          payload: { text: sharedNotes, by: username },
         });
       }
       showToast("Diário compartilhado salvo!", "success");
@@ -278,11 +293,43 @@ const CampaignNotesPanel = memo(function CampaignNotesPanel({
             </button>
           )}
         </div>
+        {pendingRemote && !isEsp && (
+          <div style={{ background: "rgba(245, 158, 11, 0.12)", border: "1px solid rgba(245, 158, 11, 0.45)", borderRadius: "8px", padding: "8px 10px", display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px", flexWrap: "wrap" }}>
+            <span style={{ fontSize: "11px", color: "#fde68a" }}>
+              ⚡ <strong>@{pendingRemote.by}</strong> salvou o diário enquanto você editava.
+            </span>
+            <div style={{ display: "flex", gap: "5px" }}>
+              <button
+                type="button"
+                onClick={() => {
+                  setSharedNotes(pendingRemote.text);
+                  setSharedDirty(false);
+                  setPendingRemote(null);
+                  showToast("Versão mais recente carregada.", "info");
+                }}
+                style={{ background: "#f59e0b", color: "#111", border: "none", borderRadius: "6px", padding: "3px 8px", fontSize: "11px", fontWeight: "bold", cursor: "pointer" }}
+              >
+                Carregar
+              </button>
+              <button
+                type="button"
+                onClick={() => setPendingRemote(null)}
+                style={{ background: "transparent", color: "#94a3b8", border: "1px solid #475569", borderRadius: "6px", padding: "3px 7px", fontSize: "11px", cursor: "pointer" }}
+              >
+                Manter meu texto
+              </button>
+            </div>
+          </div>
+        )}
         <textarea
           style={{ ...I, minHeight: "140px", resize: "vertical", fontSize: "13px", lineHeight: 1.55, opacity: isEsp ? 0.85 : 1 }}
           value={sharedNotes}
           readOnly={isEsp}
-          onChange={e => !isEsp && setSharedNotes(e.target.value)}
+          onChange={e => {
+            if (isEsp) return;
+            setSharedNotes(e.target.value);
+            setSharedDirty(true);
+          }}
           placeholder={isEsp ? "Nenhuma anotação no diário da mesa ainda." : "Pistas encontradas, missões ativas, NPCs conhecidos, resumo da última sessão..."}
         />
       </div>

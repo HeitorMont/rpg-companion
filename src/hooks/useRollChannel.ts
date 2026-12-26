@@ -20,21 +20,32 @@ const rowToBroadcast = (row: RollLogRow): RollBroadcast => ({
   isCrit: row.is_crit,
   isCritFail: row.is_crit_fail,
   isSecret: row.is_secret,
-  entryKind: "roll",
+  entryKind: (row.entry_kind === "chat" || row.entry_kind === "whisper" ? row.entry_kind : "roll"),
+  message: row.message || undefined,
+  senderUsername: row.sender_username || undefined,
+  whisperTo: row.whisper_to || undefined,
 });
 
-export function useRollChannel(lobbyId: string, userId: string, username: string, isMestre: boolean) {
+export function useRollChannel(
+  lobbyId: string,
+  userId: string,
+  username: string,
+  isMestre: boolean,
+  activeCharName?: string,
+) {
   const [rolls, setRolls] = useState<RollBroadcast[]>([]);
   const [hasNew, setHasNew] = useState(false);
   const channelRef = useRef<RealtimeChannel | null>(null);
   const isSubscribedRef = useRef(false);
   const isMestreRef = useRef(isMestre);
   const usernameRef = useRef(username.toLowerCase());
+  const charNameRef = useRef((activeCharName || "").trim().toLowerCase());
 
   useEffect(() => {
     isMestreRef.current = isMestre;
     usernameRef.current = username.toLowerCase();
-  }, [isMestre, username]);
+    charNameRef.current = (activeCharName || "").trim().toLowerCase();
+  }, [isMestre, username, activeCharName]);
 
   // Hidrata as últimas 30 rolagens persistidas da sala
   useEffect(() => {
@@ -67,12 +78,14 @@ export function useRollChannel(lobbyId: string, userId: string, username: string
       if (!incoming) return;
 
       if (incoming.entryKind === "whisper") {
-        const target = (incoming.whisperTo || "").toLowerCase();
+        const target = (incoming.whisperTo || "").replace(/^@/, "").trim().toLowerCase();
         const sender = (incoming.senderUsername || "").toLowerCase();
         const me = usernameRef.current;
+        const myChar = charNameRef.current;
         const canSee =
           sender === me ||
           target === me ||
+          (Boolean(myChar) && target === myChar) ||
           isMestreRef.current;
         if (!canSee) return;
       } else if (incoming.isSecret) {
@@ -127,31 +140,34 @@ export function useRollChannel(lobbyId: string, userId: string, username: string
       setRolls(prev => [fullPayload, ...prev.filter(r => r.id !== fullPayload.id)].slice(0, 60));
     }
 
-    if (fullPayload.entryKind === "roll") {
-      void supabase
-        .from("roll_logs")
-        .insert({
-          id: fullPayload.id,
-          lobby_id: lobbyId,
-          user_id: userId,
-          char_name: fullPayload.charName,
-          dice: fullPayload.dice,
-          res: fullPayload.res,
-          attr: fullPayload.attr || "",
-          skill_name: fullPayload.skillName || "",
-          total: fullPayload.total,
-          bpd: fullPayload.bpd,
-          fb: fullPayload.fb,
-          is_crit: fullPayload.isCrit,
-          is_crit_fail: fullPayload.isCritFail,
-          is_secret: fullPayload.isSecret,
-          adv_mode: fullPayload.advMode || "normal",
-          created_at: Date.now(),
-        })
-        .then(({ error }) => {
-          if (error) console.warn("Erro ao persistir rolagem:", error);
-        });
-    }
+    // Persiste rolagens, mensagens de chat e sussurros no histórico da mesa
+    void supabase
+      .from("roll_logs")
+      .insert({
+        id: fullPayload.id,
+        lobby_id: lobbyId,
+        user_id: userId,
+        char_name: fullPayload.charName,
+        dice: fullPayload.dice || "",
+        res: fullPayload.res || [],
+        attr: fullPayload.attr || "",
+        skill_name: fullPayload.skillName || "",
+        total: fullPayload.total || 0,
+        bpd: fullPayload.bpd || 0,
+        fb: fullPayload.fb || 0,
+        is_crit: Boolean(fullPayload.isCrit),
+        is_crit_fail: Boolean(fullPayload.isCritFail),
+        is_secret: Boolean(fullPayload.isSecret),
+        adv_mode: fullPayload.advMode || "normal",
+        entry_kind: fullPayload.entryKind || "roll",
+        message: fullPayload.message || "",
+        sender_username: fullPayload.senderUsername || usernameRef.current,
+        whisper_to: fullPayload.whisperTo || "",
+        created_at: Date.now(),
+      })
+      .then(({ error }) => {
+        if (error) console.warn("Erro ao persistir item no log:", error);
+      });
   }, [lobbyId, userId]);
 
   const sendChatCommand = useCallback((
@@ -206,7 +222,7 @@ export function useRollChannel(lobbyId: string, userId: string, username: string
       if (sp === -1) {
         return { ok: false, info: "Uso: /w mestre sua mensagem secreta" };
       }
-      const target = rest.slice(0, sp).trim();
+      const target = rest.slice(0, sp).trim().replace(/^@/, "");
       const message = rest.slice(sp + 1).trim();
       if (!target || !message) return { ok: false };
 

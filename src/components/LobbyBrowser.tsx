@@ -508,6 +508,20 @@ export default function LobbyBrowser({
       if (files?.length) {
         await supabase.storage.from("canvas_images").remove(files.map(f => `${id}/${f.name}`));
       }
+      // Notifica imediatamente quem estiver dentro da mesa antes de deletá-la
+      try {
+        const notifyChan = supabase.channel(`mesa_scene_${id}`);
+        await new Promise<void>(resolve => {
+          const timeout = setTimeout(resolve, 600);
+          notifyChan.subscribe((status) => {
+            if (status === "SUBSCRIBED") {
+              clearTimeout(timeout);
+              void notifyChan.send({ type: "broadcast", event: "lobby_deleted", payload: {} }).finally(resolve);
+            }
+          });
+        });
+        await supabase.removeChannel(notifyChan);
+      } catch { /* ignore notification failure */ }
       const { error } = await supabase.from("lobbies").delete().eq("id", id);
       if (error) throw error;
       showToast("Mesa dissipada.", "info");

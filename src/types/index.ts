@@ -299,4 +299,8 @@ export interface RollLogRow {
   is_secret: boolean;
   adv_mode: string;
   created_at: number;
+  entry_kind?: string | null;
+  message?: string | null;
+  sender_username?: string | null;
+  whisper_to?: string | null;
 }

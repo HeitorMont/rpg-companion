@@ -1058,4 +1058,68 @@ alter policy "canvas_images_delete_auth" on storage.objects
     )
   );
 
+-- 17. V4.2: Persistência de chat e sussurros em roll_logs (com RLS para espectador e sussurros por personagem)
+alter table public.roll_logs
+  add column if not exists entry_kind text not null default 'roll',
+  add column if not exists message text not null default '',
+  add column if not exists sender_username text not null default '',
+  add column if not exists whisper_to text not null default '';
+
+alter policy "roll_logs_insert_own" on public.roll_logs
+  with check (
+    (select auth.uid()) = user_id
+    and entry_kind in ('roll', 'chat', 'whisper')
+    and (select private.can_access_lobby(lobby_id))
+    and (
+      (select private.can_be_mestre(lobby_id))
+      or exists (
+        select 1 from public.members m
+        where m.lobby_id = roll_logs.lobby_id
+          and m.user_id = (select auth.uid())
+          and m.role in ('mestre', 'jogador')
+      )
+      or (
+        entry_kind = 'chat'
+        and not is_secret
+        and exists (
+          select 1 from public.lobbies l
+          where l.id = roll_logs.lobby_id
+            and l.allow_spectator_chat = true
+        )
+        and exists (
+          select 1 from public.members m
+          where m.lobby_id = roll_logs.lobby_id
+            and m.user_id = (select auth.uid())
+            and m.role = 'espectador'
+        )
+      )
+    )
+  );
+
+alter policy "roll_logs_select_visible" on public.roll_logs
+  using (
+    (select private.can_access_lobby(lobby_id))
+    and (
+      (entry_kind <> 'whisper' and not is_secret)
+      or user_id = (select auth.uid())
+      or exists (
+        select 1 from public.members m
+        where m.lobby_id = roll_logs.lobby_id
+          and m.user_id = (select auth.uid())
+          and m.role = 'mestre'
+      )
+      or (
+        entry_kind = 'whisper'
+        and (
+          lower(ltrim(whisper_to, '@')) = lower((select p.username from public.profiles p where p.id = (select auth.uid())))
+          or exists (
+            select 1 from public.characters c
+            where c.user_id = (select auth.uid())
+              and lower(c.name) = lower(ltrim(whisper_to, '@'))
+          )
+        )
+      )
+    )
+  );
+
 commit;
