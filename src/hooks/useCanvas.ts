@@ -4,6 +4,7 @@ import type { ChangeEvent, MouseEvent as ReactMouseEvent, RefObject, TouchEvent 
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import type {
   CanvasTool,
+  Character,
   FogStroke,
   ImageObj,
   Linha,
@@ -12,6 +13,7 @@ import type {
   SelectionBox,
 } from "../types";
 import { supabase } from "../lib/supabase";
+import { playPingSound } from "../utils/soundFx";
 import {
   MUNDO_W,
   MUNDO_H,
@@ -44,14 +46,26 @@ interface CanvasFastPayload {
   fogEnabled?: boolean;
   fogReveals?: FogStroke[];
   mapLocked?: boolean;
+  allowPlayerTokenMove?: boolean;
 }
 
 const isTouchEvent = (e: CanvasPointerEvent): e is ReactTouchEvent<HTMLDivElement> => "touches" in e;
-const PLAYER_TOOLS: ReadonlyArray<CanvasTool> = ["pan", "ping", "ruler"];
+const BASE_PLAYER_TOOLS: ReadonlyArray<CanvasTool> = ["pan", "ping", "ruler", "area"];
+
+const nextCloneLabel = (label?: string): string | undefined => {
+  if (!label || !label.trim()) return label;
+  const trimmed = label.trim();
+  const match = trimmed.match(/^(.*?)(?:\s+(\d+))$/);
+  if (match) {
+    return `${match[1]} ${parseInt(match[2], 10) + 1}`;
+  }
+  return `${trimmed} 2`;
+};
 
 export function useCanvas(
   lobbyId: string,
   isMestre: boolean,
+  username: string,
   isCanvasVisible: boolean,
   refs: CanvasDomRefs,
   onNotify?: (msg: string, variant?: "info" | "success" | "warning" | "error") => void,
@@ -69,17 +83,20 @@ export function useCanvas(
   const [showGrid, setShowGrid] = useState(false);
   const [snapToGrid, setSnapToGrid] = useState(false);
   const [mapLocked, setMapLocked] = useState(false);
+  const [allowPlayerTokenMove, setAllowPlayerTokenMove] = useState(true);
   const [fogEnabled, setFogEnabled] = useState(false);
   const [fogReveals, setFogReveals] = useState<FogStroke[]>([]);
   const [ruler, setRuler] = useState<RulerMeasurement | null>(null);
   const [pings, setPings] = useState<PingObj[]>([]);
+  const [libraryItems, setLibraryItems] = useState<Array<{ name: string; url: string }>>([]);
 
   const [zoom, setZoom] = useState(1);
   const [panX, setPanX] = useState(0);
   const [panY, setPanY] = useState(0);
 
-  const activeTool: CanvasTool = !isMestre && !PLAYER_TOOLS.includes(tool) ? "pan" : tool;
-  const activeSelImg = isMestre ? selImg : EMPTY_IDS;
+  const playerAllowedTool = BASE_PLAYER_TOOLS.includes(tool) || (allowPlayerTokenMove && tool === "select");
+  const activeTool: CanvasTool = !isMestre && !playerAllowedTool ? "pan" : tool;
+  const activeSelImg = isMestre || allowPlayerTokenMove ? selImg : EMPTY_IDS;
 
   const drawing = useRef(false);
   const fogging = useRef(false);
@@ -110,6 +127,7 @@ export function useCanvas(
   const showGridRef = useRef(false);
   const snapToGridRef = useRef(false);
   const mapLockedRef = useRef(false);
+  const allowPlayerTokenMoveRef = useRef(true);
   const fogEnabledRef = useRef(false);
   const fogRevealsRef = useRef<FogStroke[]>([]);
   const fogBrushRef = useRef(110);
@@ -129,6 +147,7 @@ export function useCanvas(
 
   const broadcastRef = useRef<RealtimeChannel | null>(null);
   const lastBroadcast = useRef(0);
+  const lastPlayerMoveSent = useRef(0);
   const lastSentState = useRef<{
     images: ImageObj[];
     linhas: Linha[];
@@ -136,6 +155,7 @@ export function useCanvas(
     fogEnabled: boolean;
     fogReveals: FogStroke[];
     mapLocked: boolean;
+    allowPlayerTokenMove: boolean;
   } | null>(null);
 
   useLayoutEffect(() => { zoomRef.current = zoom; }, [zoom]);
@@ -149,6 +169,7 @@ export function useCanvas(
   useLayoutEffect(() => { showGridRef.current = showGrid; }, [showGrid]);
   useLayoutEffect(() => { snapToGridRef.current = snapToGrid; }, [snapToGrid]);
   useLayoutEffect(() => { mapLockedRef.current = mapLocked; }, [mapLocked]);
+  useLayoutEffect(() => { allowPlayerTokenMoveRef.current = allowPlayerTokenMove; }, [allowPlayerTokenMove]);
   useLayoutEffect(() => { fogEnabledRef.current = fogEnabled; }, [fogEnabled]);
   useLayoutEffect(() => { fogRevealsRef.current = fogReveals; }, [fogReveals]);
   useLayoutEffect(() => { fogBrushRef.current = fogBrush; }, [fogBrush]);
@@ -263,7 +284,7 @@ export function useCanvas(
       try {
         const { data } = await supabase
           .from("canvas_state")
-          .select("images, drawings, show_grid, fog_enabled, fog_reveals, map_locked")
+          .select("images, drawings, show_grid, fog_enabled, fog_reveals, map_locked, allow_player_token_move")
           .eq("lobby_id", lobbyId)
           .maybeSingle();
 
@@ -275,12 +296,14 @@ export function useCanvas(
           const loadedFogEnabled = Boolean(data.fog_enabled);
           const loadedFogReveals = (data.fog_reveals as FogStroke[] | null) ?? [];
           const loadedMapLocked = Boolean(data.map_locked);
+          const loadedAllowPlayerMove = data.allow_player_token_move !== false;
           setImages(loadedImages);
           setLinhas(loadedLinhas);
           setShowGrid(loadedGrid);
           setFogEnabled(loadedFogEnabled);
           setFogReveals(loadedFogReveals);
           setMapLocked(loadedMapLocked);
+          setAllowPlayerTokenMove(loadedAllowPlayerMove);
           lastSentState.current = {
             images: loadedImages,
             linhas: loadedLinhas,
@@ -288,6 +311,7 @@ export function useCanvas(
             fogEnabled: loadedFogEnabled,
             fogReveals: loadedFogReveals,
             mapLocked: loadedMapLocked,
+            allowPlayerTokenMove: loadedAllowPlayerMove,
           };
         }
       } catch (err) {
@@ -315,6 +339,7 @@ export function useCanvas(
         if (!prev || prev.fogEnabled !== fogEnabled) payload.fogEnabled = fogEnabled;
         if (!prev || prev.fogReveals !== fogReveals) payload.fogReveals = fogReveals;
         if (!prev || prev.mapLocked !== mapLocked) payload.mapLocked = mapLocked;
+        if (!prev || prev.allowPlayerTokenMove !== allowPlayerTokenMove) payload.allowPlayerTokenMove = allowPlayerTokenMove;
 
         if (Object.keys(payload).length > 0) {
           void broadcastRef.current.send({
@@ -322,7 +347,7 @@ export function useCanvas(
             event: "canvas_fast",
             payload,
           });
-          lastSentState.current = { images, linhas, showGrid, fogEnabled, fogReveals, mapLocked };
+          lastSentState.current = { images, linhas, showGrid, fogEnabled, fogReveals, mapLocked, allowPlayerTokenMove };
         }
       }
       lastBroadcast.current = Date.now();
@@ -346,6 +371,7 @@ export function useCanvas(
             fog_enabled: fogEnabled,
             fog_reveals: fogReveals,
             map_locked: mapLocked,
+            allow_player_token_move: allowPlayerTokenMove,
             ts: Date.now(),
           });
         if (error) console.error("Erro ao salvar no Supabase:", error);
@@ -358,9 +384,9 @@ export function useCanvas(
       if (tFast) clearTimeout(tFast);
       clearTimeout(tSlow);
     };
-  }, [images, linhas, showGrid, fogEnabled, fogReveals, mapLocked, isMestre, lobbyId]);
+  }, [images, linhas, showGrid, fogEnabled, fogReveals, mapLocked, allowPlayerTokenMove, isMestre, lobbyId]);
 
-  // Canal de sincronia ao vivo (jogadores recebem atualizações + pings)
+  // Canal de sincronia ao vivo (jogadores recebem atualizações + pings + movimento de tokens de jogador)
   useEffect(() => {
     let active = true;
 
@@ -369,7 +395,7 @@ export function useCanvas(
         try {
           const { data } = await supabase
             .from("canvas_state")
-            .select("images, drawings, show_grid, fog_enabled, fog_reveals, map_locked")
+            .select("images, drawings, show_grid, fog_enabled, fog_reveals, map_locked, allow_player_token_move")
             .eq("lobby_id", lobbyId)
             .maybeSingle();
           if (!active || !data) return;
@@ -379,6 +405,7 @@ export function useCanvas(
           if (data.fog_enabled !== undefined) setFogEnabled(Boolean(data.fog_enabled));
           if (data.fog_reveals) setFogReveals(data.fog_reveals as FogStroke[]);
           if (data.map_locked !== undefined) setMapLocked(Boolean(data.map_locked));
+          if (data.allow_player_token_move !== undefined) setAllowPlayerTokenMove(Boolean(data.allow_player_token_move));
         } catch (err) {
           console.warn("Erro ao carregar canvas para jogador:", err);
         }
@@ -397,6 +424,20 @@ export function useCanvas(
         if (payload.fogEnabled !== undefined) setFogEnabled(payload.fogEnabled);
         if (payload.fogReveals !== undefined) setFogReveals(payload.fogReveals);
         if (payload.mapLocked !== undefined) setMapLocked(payload.mapLocked);
+        if (payload.allowPlayerTokenMove !== undefined) setAllowPlayerTokenMove(payload.allowPlayerTokenMove);
+      });
+    } else {
+      canal.on("broadcast", { event: "player_token_move" }, (msg) => {
+        if (!allowPlayerTokenMoveRef.current) return;
+        const payload = msg.payload as { id: string; x: number; y: number; username: string } | undefined;
+        if (!payload) return;
+        setImages(prev =>
+          prev.map(img =>
+            img.id === payload.id && img.ownerUsername === payload.username
+              ? { ...img, x: payload.x, y: payload.y }
+              : img,
+          ),
+        );
       });
     }
 
@@ -405,6 +446,7 @@ export function useCanvas(
       if (!payload) return;
       const pingSeguro: PingObj = { ...payload, ts: Date.now() };
       setPings(prev => [...prev, pingSeguro]);
+      playPingSound();
     });
 
     canal.subscribe((status) => {
@@ -496,6 +538,99 @@ export function useCanvas(
     setImages(prev => prev.map(img => (selectedIds.includes(img.id) ? { ...img, ...patch } : img)));
   }, []);
 
+  const cloneSelectedImages = useCallback(() => {
+    const selectedIds = selImgRef.current;
+    if (selectedIds.length === 0) return;
+    const originals = imagesRef.current.filter(img => selectedIds.includes(img.id));
+    if (originals.length === 0) return;
+
+    const clones: ImageObj[] = originals.map(img => ({
+      ...img,
+      id: mkId(),
+      x: Math.min(MUNDO_W - img.w, img.x + 35),
+      y: Math.min(MUNDO_H - img.h, img.y + 35),
+      label: nextCloneLabel(img.label),
+    }));
+    setImages(prev => [...prev, ...clones]);
+    setSelImg(clones.map(c => c.id));
+    onNotify?.(`${clones.length} token(s) clonado(s)!`, "success");
+  }, [onNotify]);
+
+  const loadLibrary = useCallback(async () => {
+    try {
+      const { data, error } = await supabase.storage.from("canvas_images").list(lobbyId, { limit: 40 });
+      if (error || !data) return;
+      const items = data
+        .filter(f => f.name && !f.name.startsWith("."))
+        .map(f => {
+          const { data: pub } = supabase.storage.from("canvas_images").getPublicUrl(`${lobbyId}/${f.name}`);
+          return { name: f.name, url: pub.publicUrl };
+        });
+      setLibraryItems(items);
+    } catch (err) {
+      console.warn("Erro ao carregar biblioteca da sala:", err);
+    }
+  }, [lobbyId]);
+
+  const addImageFromUrl = useCallback((url: string, options?: Partial<ImageObj>) => {
+    const id = mkId();
+    const w = options?.w ?? 120;
+    const h = options?.h ?? 120;
+    const cv = bgRef.current;
+    const cx = cv ? Math.round(((cv.width / 2) - panXRef.current) / zoomRef.current - w / 2) : Math.round((MUNDO_W - w) / 2);
+    const cy = cv ? Math.round(((cv.height / 2) - panYRef.current) / zoomRef.current - h / 2) : Math.round((MUNDO_H - h) / 2);
+    const x = Math.max(20, Math.min(MUNDO_W - w - 20, cx));
+    const y = Math.max(20, Math.min(MUNDO_H - h - 20, cy));
+    setImages(prev => [...prev, { id, dataUrl: url, x, y, w, h, layer: "token", ...options }]);
+    setTool("select");
+    setSelImg([id]);
+  }, [bgRef]);
+
+  const spawnTokenFromCharacter = useCallback((char: Character) => {
+    if (!char.avatarUrl) {
+      onNotify?.("Esse personagem ainda não tem avatar cadastrado.", "warning");
+      return;
+    }
+    addImageFromUrl(char.avatarUrl, {
+      w: 100,
+      h: 100,
+      label: char.name,
+      hp: char.hp,
+      hpMax: char.hpMax,
+      ownerUsername: char.owner,
+      borderColor: "#3b82f6",
+    });
+    onNotify?.(`Token de ${char.name} adicionado ao mapa!`, "success");
+  }, [addImageFromUrl, onNotify]);
+
+  const exportCanvasPng = useCallback((lobbyName: string) => {
+    const bg = bgRef.current;
+    const draw = drawRef.current;
+    const fg = fgRef.current;
+    if (!bg || !draw || !fg) return;
+    try {
+      const out = document.createElement("canvas");
+      out.width = bg.width;
+      out.height = bg.height;
+      const ctx = out.getContext("2d");
+      if (!ctx) return;
+      ctx.fillStyle = "#0b0f19";
+      ctx.fillRect(0, 0, out.width, out.height);
+      ctx.drawImage(bg, 0, 0);
+      ctx.drawImage(draw, 0, 0);
+      ctx.drawImage(fg, 0, 0);
+      const url = out.toDataURL("image/png");
+      const a = document.createElement("a");
+      const safe = (lobbyName || "mesa").toLowerCase().replace(/[^a-z0-9_-]+/g, "-");
+      a.href = url;
+      a.download = `mapa-${safe}.png`;
+      a.click();
+      onNotify?.("Mapa exportado em PNG!", "success");
+    } catch {
+      onNotify?.("Não foi possível exportar o mapa.", "error");
+    }
+  }, [bgRef, drawRef, fgRef, onNotify]);
+
   const undoLastStroke = useCallback(() => {
     if (toolRef.current === "fog_reveal" || toolRef.current === "fog_hide") {
       setFogReveals(prev => (prev.length > 0 ? prev.slice(0, -1) : prev));
@@ -535,6 +670,7 @@ export function useCanvas(
           fogEnabled: false,
           fogReveals: [],
           mapLocked: mapLockedRef.current,
+          allowPlayerTokenMove: allowPlayerTokenMoveRef.current,
         },
       });
       lastSentState.current = {
@@ -544,6 +680,7 @@ export function useCanvas(
         fogEnabled: false,
         fogReveals: [],
         mapLocked: mapLockedRef.current,
+        allowPlayerTokenMove: allowPlayerTokenMoveRef.current,
       };
     }
 
@@ -556,6 +693,7 @@ export function useCanvas(
         fog_enabled: false,
         fog_reveals: [],
         map_locked: mapLockedRef.current,
+        allow_player_token_move: allowPlayerTokenMoveRef.current,
         ts: Date.now(),
       });
       onNotify?.("Canvas limpo com sucesso.", "success");
@@ -565,7 +703,7 @@ export function useCanvas(
     }
   }, [deleteImagesFromStorage, lobbyId, onNotify]);
 
-  // Atalhos de teclado do Mestre (Ctrl+Z, Delete/Backspace)
+  // Atalhos de teclado do Mestre (Ctrl+Z, Ctrl+D clonar, Delete/Backspace)
   useEffect(() => {
     if (!isMestre || !isCanvasVisible) return;
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -576,6 +714,9 @@ export function useCanvas(
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") {
         e.preventDefault();
         undoLastStroke();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "d" && selImgRef.current.length > 0) {
+        e.preventDefault();
+        cloneSelectedImages();
       } else if ((e.key === "Delete" || e.key === "Backspace") && selImgRef.current.length > 0) {
         e.preventDefault();
         void deleteSelectedImages();
@@ -583,7 +724,7 @@ export function useCanvas(
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isMestre, isCanvasVisible, undoLastStroke, deleteSelectedImages]);
+  }, [isMestre, isCanvasVisible, undoLastStroke, cloneSelectedImages, deleteSelectedImages]);
 
   // Colar imagem com Ctrl+V (Mestre)
   useEffect(() => {
@@ -684,12 +825,16 @@ export function useCanvas(
       return;
     }
 
-    if (toolRef.current === "ruler") {
+    if (toolRef.current === "ruler" || toolRef.current === "area") {
       e.preventDefault();
       measuring.current = true;
       const cx = Math.max(0, Math.min(p.x, MUNDO_W));
       const cy = Math.max(0, Math.min(p.y, MUNDO_H));
-      setRuler({ start: { x: cx, y: cy }, end: { x: cx, y: cy } });
+      setRuler({
+        start: { x: cx, y: cy },
+        end: { x: cx, y: cy },
+        kind: toolRef.current === "area" ? "area" : "line",
+      });
       return;
     }
 
@@ -700,7 +845,30 @@ export function useCanvas(
       startPan.current = { x: p.screenX - panXRef.current, y: p.screenY - panYRef.current };
       return;
     }
-    if (!isMestre) return;
+
+    if (!isMestre) {
+      if (toolRef.current === "select" && allowPlayerTokenMoveRef.current) {
+        const ownToken = [...imagesRef.current]
+          .reverse()
+          .find(
+            img =>
+              img.layer !== "map" &&
+              img.ownerUsername === username &&
+              p.x >= img.x &&
+              p.x <= img.x + img.w &&
+              p.y >= img.y &&
+              p.y <= img.y + img.h,
+          );
+        if (ownToken) {
+          movingTokens.current = true;
+          setSelImg([ownToken.id]);
+          startTokenPos.current = { [ownToken.id]: { x: ownToken.x, y: ownToken.y } };
+        } else {
+          setSelImg([]);
+        }
+      }
+      return;
+    }
 
     if (toolRef.current === "fog_reveal" || toolRef.current === "fog_hide") {
       e.preventDefault();
@@ -760,7 +928,7 @@ export function useCanvas(
     const cx = Math.max(0, Math.min(p.x, MUNDO_W));
     const cy = Math.max(0, Math.min(p.y, MUNDO_H));
     linhaAtual.current = { tool: toolRef.current, color, brush, points: [{ x: cx, y: cy }] };
-  }, [brush, color, dispararPing, isMestre, obterPosicaoMundo, renderizarTelaCompleta]);
+  }, [brush, color, dispararPing, isMestre, obterPosicaoMundo, renderizarTelaCompleta, username]);
 
   const onMove = useCallback((e: CanvasPointerEvent) => {
     if (isTouchEvent(e) && e.touches.length === 2) {
@@ -797,7 +965,7 @@ export function useCanvas(
     if (measuring.current && rulerRef.current) {
       const cx = Math.max(0, Math.min(p.x, MUNDO_W));
       const cy = Math.max(0, Math.min(p.y, MUNDO_H));
-      setRuler({ start: rulerRef.current.start, end: { x: cx, y: cy } });
+      setRuler({ start: rulerRef.current.start, end: { x: cx, y: cy }, kind: rulerRef.current.kind });
       return;
     }
 
@@ -809,7 +977,35 @@ export function useCanvas(
       setPanY(limite.y);
       return;
     }
-    if (!isMestre) return;
+
+    if (!isMestre) {
+      if (movingTokens.current && lastP.current && allowPlayerTokenMoveRef.current) {
+        const dx = p.x - lastP.current.x;
+        const dy = p.y - lastP.current.y;
+        const movedId = selImgRef.current[0];
+        if (movedId && startTokenPos.current[movedId]) {
+          let nextX = 0;
+          let nextY = 0;
+          setImages(prev =>
+            prev.map(img => {
+              if (img.id !== movedId || img.ownerUsername !== username) return img;
+              nextX = Math.max(0, Math.min(Math.round(startTokenPos.current[movedId].x + dx), MUNDO_W - img.w));
+              nextY = Math.max(0, Math.min(Math.round(startTokenPos.current[movedId].y + dy), MUNDO_H - img.h));
+              return { ...img, x: nextX, y: nextY };
+            }),
+          );
+          if (broadcastRef.current && Date.now() - lastPlayerMoveSent.current > 60) {
+            lastPlayerMoveSent.current = Date.now();
+            void broadcastRef.current.send({
+              type: "broadcast",
+              event: "player_token_move",
+              payload: { id: movedId, x: nextX, y: nextY, username },
+            });
+          }
+        }
+      }
+      return;
+    }
 
     if (fogging.current && fogAtual.current) {
       e.preventDefault();
@@ -913,7 +1109,7 @@ export function useCanvas(
         ctx.restore();
       }
     }
-  }, [bgRef, drawRef, isMestre, obterPosicaoMundo, renderizarTelaCompleta, travarCamera]);
+  }, [bgRef, drawRef, isMestre, obterPosicaoMundo, renderizarTelaCompleta, travarCamera, username]);
 
   const onUp = useCallback((e: CanvasPointerEvent) => {
     if (isTouchEvent(e) && e.touches.length < 2) {
@@ -928,6 +1124,18 @@ export function useCanvas(
 
     if (resizingImg.current) {
       resizingImg.current = null;
+    }
+
+    if (!isMestre && movingTokens.current && allowPlayerTokenMoveRef.current) {
+      const movedId = selImgRef.current[0];
+      const moved = imagesRef.current.find(i => i.id === movedId && i.ownerUsername === username);
+      if (moved && broadcastRef.current) {
+        void broadcastRef.current.send({
+          type: "broadcast",
+          event: "player_token_move",
+          payload: { id: moved.id, x: moved.x, y: moved.y, username },
+        });
+      }
     }
 
     panning.current = false;
@@ -963,7 +1171,7 @@ export function useCanvas(
       linhaAtual.current = null;
     }
     drawing.current = false;
-  }, []);
+  }, [isMestre, username]);
 
   // Upload direto para o Supabase Storage (mantendo proporção)
   const loadImg = useCallback(async (e: ChangeEvent<HTMLInputElement>) => {
@@ -1036,12 +1244,20 @@ export function useCanvas(
     setSnapToGrid,
     mapLocked,
     setMapLocked,
+    allowPlayerTokenMove,
+    setAllowPlayerTokenMove,
     fogEnabled,
     setFogEnabled,
     fogReveals,
     resetFog,
     deleteSelectedImages,
     updateSelectedImages,
+    cloneSelectedImages,
+    libraryItems,
+    loadLibrary,
+    addImageFromUrl,
+    spawnTokenFromCharacter,
+    exportCanvasPng,
     undoLastStroke,
     canUndo: activeTool === "fog_reveal" || activeTool === "fog_hide" ? fogReveals.length > 0 : linhas.length > 0,
     pingsCount: pings.length,

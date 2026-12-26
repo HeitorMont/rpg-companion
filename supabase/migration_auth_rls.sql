@@ -644,4 +644,99 @@ create policy "characters_select_gm_in_lobby"
     )
   );
 
+-- 14. V3: Avatar, Inventário, Moedas, Condições, Diário, Notas Secretas, Cena/Clima e Tokens de Jogador
+alter table public.characters
+  add column if not exists avatar_url text not null default '',
+  add column if not exists inventory jsonb not null default '[]'::jsonb,
+  add column if not exists gold integer not null default 0,
+  add column if not exists conditions jsonb not null default '[]'::jsonb;
+
+alter table public.canvas_state
+  add column if not exists allow_player_token_move boolean not null default true;
+
+create table if not exists public.lobby_notes (
+  lobby_id text primary key references public.lobbies(id) on delete cascade,
+  shared_notes text not null default '',
+  updated_by text not null default '',
+  ts bigint not null default 0
+);
+
+alter table public.lobby_notes enable row level security;
+
+drop policy if exists "lobby_notes_select_auth" on public.lobby_notes;
+create policy "lobby_notes_select_auth"
+  on public.lobby_notes for select
+  to authenticated
+  using (true);
+
+drop policy if exists "lobby_notes_write_auth" on public.lobby_notes;
+create policy "lobby_notes_write_auth"
+  on public.lobby_notes for all
+  to authenticated
+  using (
+    (select private.is_admin())
+    or exists (select 1 from public.lobbies l where l.id = lobby_id and l.owner_user_id = (select auth.uid()))
+    or exists (select 1 from public.members m where m.lobby_id = lobby_notes.lobby_id and m.user_id = (select auth.uid()))
+  )
+  with check (
+    (select private.is_admin())
+    or exists (select 1 from public.lobbies l where l.id = lobby_id and l.owner_user_id = (select auth.uid()))
+    or exists (select 1 from public.members m where m.lobby_id = lobby_notes.lobby_id and m.user_id = (select auth.uid()))
+  );
+
+create table if not exists public.lobby_gm_notes (
+  lobby_id text primary key references public.lobbies(id) on delete cascade,
+  secret_notes text not null default '',
+  ts bigint not null default 0
+);
+
+alter table public.lobby_gm_notes enable row level security;
+
+drop policy if exists "lobby_gm_notes_gm_only" on public.lobby_gm_notes;
+create policy "lobby_gm_notes_gm_only"
+  on public.lobby_gm_notes for all
+  to authenticated
+  using (
+    (select private.is_admin())
+    or exists (select 1 from public.lobbies l where l.id = lobby_id and l.owner_user_id = (select auth.uid()))
+    or exists (select 1 from public.members m where m.lobby_id = lobby_gm_notes.lobby_id and m.user_id = (select auth.uid()) and m.role = 'mestre')
+  )
+  with check (
+    (select private.is_admin())
+    or exists (select 1 from public.lobbies l where l.id = lobby_id and l.owner_user_id = (select auth.uid()))
+    or exists (select 1 from public.members m where m.lobby_id = lobby_gm_notes.lobby_id and m.user_id = (select auth.uid()) and m.role = 'mestre')
+  );
+
+create table if not exists public.lobby_scene (
+  lobby_id text primary key references public.lobbies(id) on delete cascade,
+  time_of_day text not null default 'dia',
+  weather text not null default 'limpo',
+  day_count integer not null default 1,
+  show_banner boolean not null default false,
+  ts bigint not null default 0
+);
+
+alter table public.lobby_scene enable row level security;
+
+drop policy if exists "lobby_scene_select_auth" on public.lobby_scene;
+create policy "lobby_scene_select_auth"
+  on public.lobby_scene for select
+  to authenticated
+  using (true);
+
+drop policy if exists "lobby_scene_write_gm_only" on public.lobby_scene;
+create policy "lobby_scene_write_gm_only"
+  on public.lobby_scene for all
+  to authenticated
+  using (
+    (select private.is_admin())
+    or exists (select 1 from public.lobbies l where l.id = lobby_id and l.owner_user_id = (select auth.uid()))
+    or exists (select 1 from public.members m where m.lobby_id = lobby_scene.lobby_id and m.user_id = (select auth.uid()) and m.role = 'mestre')
+  )
+  with check (
+    (select private.is_admin())
+    or exists (select 1 from public.lobbies l where l.id = lobby_id and l.owner_user_id = (select auth.uid()))
+    or exists (select 1 from public.members m where m.lobby_id = lobby_scene.lobby_id and m.user_id = (select auth.uid()) and m.role = 'mestre')
+  );
+
 commit;

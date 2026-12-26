@@ -5,13 +5,16 @@
 //   - sanitize no nome do lobby antes de exibir
 //   - hashPw de lobby ainda usa o legado síncrono (compatibilidade),
 //     mas com validação de entrada antes de qualquer chamada ao banco
-import { useState, useEffect, useCallback, useMemo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
+import type { ChangeEvent } from "react";
 import type { User, Lobby, Character, LobbyRow, MemberRow } from "../types";
 import { supabase } from "../lib/supabase";
 import CharEditor from "./CharEditor";
 import AdminPanel from "./AdminPanel";
-import { ATTRS, I, bc, calcBarPct, getAttrBonus, getHpBarColor, getResourceMeta } from "../utils/constants";
+import { ATTRS, CONDITIONS, I, bc, calcBarPct, getAttrBonus, getHpBarColor, getResourceMeta } from "../utils/constants";
 import { validateLobbyName, isValidLobbyId, sanitize } from "../utils/security";
+import { exportCharacterJson, parseImportedCharacterJson } from "../utils/charTransfer";
+import { useToast } from "../hooks/useToast";
 
 // ── Tipos ─────────────────────────────────────────────────────────────────────
 
@@ -183,6 +186,8 @@ interface LobbyBrowserProps {
 }
 
 export default function LobbyBrowser({ user, chars, onLogout, onEnterLobby, onSaveChar, onDeleteChar }: LobbyBrowserProps) {
+  const { showToast } = useToast();
+  const importInputRef = useRef<HTMLInputElement | null>(null);
   const [subTab, setSubTab] = useState<"lobbies" | "chars" | "admin">("lobbies");
   const [lobbies, setLobbies] = useState<Lobby[]>([]);
   const [activityPerLobby, setActivityPerLobby] = useState<Record<string, LobbyActivity>>({});
@@ -380,6 +385,24 @@ export default function LobbyBrowser({ user, chars, onLogout, onEnterLobby, onSa
     onEnterLobby(lob);
   };
 
+  const handleImportCharFile = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = "";
+    try {
+      const text = await file.text();
+      const imported = parseImportedCharacterJson(text, user.username);
+      if (!imported) {
+        showToast("Arquivo JSON inválido ou incompatível.", "error");
+        return;
+      }
+      await onSaveChar(imported);
+      showToast(`Ficha "${imported.name}" importada com sucesso!`, "success");
+    } catch {
+      showToast("Erro ao ler o arquivo da ficha.", "error");
+    }
+  };
+
   // ── Tela de edição de personagem ──────────────────────────────────────────
 
   if (showCE) return (
@@ -529,9 +552,13 @@ export default function LobbyBrowser({ user, chars, onLogout, onEnterLobby, onSa
 
         {subTab === "chars" && (
           <div>
-            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "16px" }}>
-              <h3 style={{ color: "#f59e0b", margin: 0, fontFamily: "Georgia" }}>Armaria de Heróis</h3>
-              <button onClick={() => { setEditChar(null); setShowCE(true); }} style={{ background: "#22c55e", color: "#111", border: "none", borderRadius: "6px", padding: "8px 14px", fontWeight: "bold", cursor: "pointer", fontSize: "13px" }}>➕ Criar Personagem</button>
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "16px", gap: "8px", flexWrap: "wrap" }}>
+              <h3 style={{ color: "#f59e0b", margin: 0 }}>Armaria de Heróis</h3>
+              <div style={{ display: "flex", gap: "6px" }}>
+                <button onClick={() => importInputRef.current?.click()} style={{ background: "#1e3a5f", color: "#60a5fa", border: "1px solid #1e40af", borderRadius: "6px", padding: "8px 10px", fontWeight: "bold", cursor: "pointer", fontSize: "12px" }}>📥 Importar</button>
+                <input ref={importInputRef} type="file" accept="application/json,.json" style={{ display: "none" }} onChange={e => void handleImportCharFile(e)} />
+                <button onClick={() => { setEditChar(null); setShowCE(true); }} style={{ background: "#22c55e", color: "#111", border: "none", borderRadius: "6px", padding: "8px 14px", fontWeight: "bold", cursor: "pointer", fontSize: "13px" }}>➕ Criar Personagem</button>
+              </div>
             </div>
             {chars.length === 0 && <div style={{ fontStyle: "italic", color: "#374151", textAlign: "center", padding: "40px" }}>Nenhum herói forjado ainda.</div>}
             {chars.map(c => (
@@ -544,11 +571,15 @@ export default function LobbyBrowser({ user, chars, onLogout, onEnterLobby, onSa
                   </div>
                 ) : (
                   <>
+                    {c.avatarUrl && (
+                      <img src={c.avatarUrl} alt={c.name} style={{ width: "48px", height: "48px", borderRadius: "10px", objectFit: "cover", border: "1px solid #475569", flexShrink: 0 }} />
+                    )}
                     <div style={{ flex: 1, minWidth: 0 }}>
                       <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "4px", flexWrap: "wrap" }}>
                         <span style={{ fontWeight: "bold", fontSize: "15px" }}>{sanitize(c.name)}</span>
                         <span style={{ background: "#0f172a", borderRadius: "10px", padding: "1px 8px", fontSize: "11px", color: "#f59e0b" }}>Nv.{c.nivel}</span>
                         {c.classe && <span style={{ fontSize: "12px", color: "#94a3b8" }}>{sanitize(c.classe)}</span>}
+                        {(c.gold ?? 0) > 0 && <span style={{ fontSize: "11px", color: "#fbbf24" }}>🪙 {c.gold}</span>}
                       </div>
                       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px", marginBottom: "6px" }}>
                         <div>
@@ -569,13 +600,23 @@ export default function LobbyBrowser({ user, chars, onLogout, onEnterLobby, onSa
                           );
                         })()}
                       </div>
+                      {(c.conditions?.length ?? 0) > 0 && (
+                        <div style={{ display: "flex", gap: "4px", flexWrap: "wrap", marginBottom: "5px" }}>
+                          {CONDITIONS.filter(cond => c.conditions?.includes(cond.id)).map(cond => (
+                            <span key={cond.id} style={{ fontSize: "10px", padding: "1px 6px", borderRadius: "10px", background: `${cond.color}22`, color: cond.color, border: `1px solid ${cond.color}55` }}>
+                              {cond.icon} {cond.label}
+                            </span>
+                          ))}
+                        </div>
+                      )}
                       <div style={{ display: "flex", gap: "3px", flexWrap: "wrap" }}>
                         {ATTRS.map(a => { const bv = getAttrBonus(c.bonuses, a.key); return <span key={a.key} style={{ background: "#0f172a", borderRadius: "4px", padding: "2px 5px", fontSize: "10px", color: bc(bv) }}>{a.short}: {bv >= 0 ? "+" : ""}{bv}</span>; })}
                       </div>
                     </div>
-                    <div style={{ display: "flex", flexDirection: "column", gap: "5px", minWidth: "40px", flexShrink: 0 }}>
-                      <button onClick={() => { setEditChar(c); setShowCE(true); }} style={{ background: "#111827", color: "#94a3b8", border: "1px solid #374151", borderRadius: "6px", padding: "6px", cursor: "pointer", fontSize: "13px" }}>✏️</button>
-                      <button onClick={() => setDelC(c.id)} style={{ background: "#1c0a0a", color: "#ef4444", border: "1px solid #ef4444", borderRadius: "6px", padding: "6px", cursor: "pointer", fontSize: "13px" }}>🗑️</button>
+                    <div style={{ display: "flex", flexDirection: "column", gap: "4px", minWidth: "38px", flexShrink: 0 }}>
+                      <button title="Editar" onClick={() => { setEditChar(c); setShowCE(true); }} style={{ background: "#111827", color: "#94a3b8", border: "1px solid #374151", borderRadius: "6px", padding: "5px", cursor: "pointer", fontSize: "12px" }}>✏️</button>
+                      <button title="Exportar JSON" onClick={() => { exportCharacterJson(c); showToast(`Ficha de ${c.name} exportada!`, "success"); }} style={{ background: "#111827", color: "#60a5fa", border: "1px solid #1e40af", borderRadius: "6px", padding: "5px", cursor: "pointer", fontSize: "12px" }}>📤</button>
+                      <button title="Excluir" onClick={() => setDelC(c.id)} style={{ background: "#1c0a0a", color: "#ef4444", border: "1px solid #ef4444", borderRadius: "6px", padding: "5px", cursor: "pointer", fontSize: "12px" }}>🗑️</button>
                     </div>
                   </>
                 )}

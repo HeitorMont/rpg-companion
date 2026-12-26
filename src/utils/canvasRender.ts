@@ -327,7 +327,7 @@ export function renderCanvasFrame({
     drawFogLayer(fgCtx, fogBuffer, fogReveals, fogCurrent, isMestre);
   }
 
-  // Régua de medição
+  // Régua de medição ou Área de Magia (círculo)
   if (ruler) {
     const dx = ruler.end.x - ruler.start.x;
     const dy = ruler.end.y - ruler.start.y;
@@ -336,43 +336,87 @@ export function renderCanvasFrame({
     const meters = squares * METERS_PER_SQUARE;
 
     fgCtx.save();
-    fgCtx.strokeStyle = "#f59e0b";
-    fgCtx.lineWidth = 3 / zoom;
-    fgCtx.setLineDash([10 / zoom, 6 / zoom]);
-    fgCtx.beginPath();
-    fgCtx.moveTo(ruler.start.x, ruler.start.y);
-    fgCtx.lineTo(ruler.end.x, ruler.end.y);
-    fgCtx.stroke();
-    fgCtx.setLineDash([]);
-
-    for (const pt of [ruler.start, ruler.end]) {
+    if (ruler.kind === "area") {
       fgCtx.beginPath();
-      fgCtx.arc(pt.x, pt.y, 5 / zoom, 0, Math.PI * 2);
-      fgCtx.fillStyle = "#f59e0b";
+      fgCtx.arc(ruler.start.x, ruler.start.y, Math.max(4, distPx), 0, Math.PI * 2);
+      fgCtx.fillStyle = "rgba(168, 85, 247, 0.22)";
       fgCtx.fill();
-      fgCtx.strokeStyle = "#0f172a";
-      fgCtx.lineWidth = 2 / zoom;
+      fgCtx.strokeStyle = "#c084fc";
+      fgCtx.lineWidth = 3 / zoom;
+      fgCtx.setLineDash([10 / zoom, 6 / zoom]);
       fgCtx.stroke();
+      fgCtx.setLineDash([]);
+
+      // Linha de raio do centro até a borda
+      fgCtx.strokeStyle = "rgba(233, 213, 255, 0.7)";
+      fgCtx.lineWidth = 1.5 / zoom;
+      fgCtx.beginPath();
+      fgCtx.moveTo(ruler.start.x, ruler.start.y);
+      fgCtx.lineTo(ruler.end.x, ruler.end.y);
+      fgCtx.stroke();
+
+      fgCtx.beginPath();
+      fgCtx.arc(ruler.start.x, ruler.start.y, 4 / zoom, 0, Math.PI * 2);
+      fgCtx.fillStyle = "#e9d5ff";
+      fgCtx.fill();
+
+      const label = `⭕ Raio: ${squares.toFixed(1)} sq · ${meters.toFixed(1)}m`;
+      const fontSize = 13 / zoom;
+      fgCtx.font = `bold ${fontSize}px 'Inter', sans-serif`;
+      const tw = fgCtx.measureText(label).width;
+      const bw = tw + 16 / zoom;
+      const bh = 24 / zoom;
+      const mx = ruler.start.x;
+      const my = ruler.start.y - 22 / zoom;
+
+      fgCtx.fillStyle = "rgba(15, 23, 42, 0.94)";
+      fgCtx.fillRect(mx - bw / 2, my - bh / 2, bw, bh);
+      fgCtx.strokeStyle = "#a855f7";
+      fgCtx.lineWidth = 1.5 / zoom;
+      fgCtx.strokeRect(mx - bw / 2, my - bh / 2, bw, bh);
+      fgCtx.fillStyle = "#e9d5ff";
+      fgCtx.textAlign = "center";
+      fgCtx.textBaseline = "middle";
+      fgCtx.fillText(label, mx, my);
+    } else {
+      fgCtx.strokeStyle = "#f59e0b";
+      fgCtx.lineWidth = 3 / zoom;
+      fgCtx.setLineDash([10 / zoom, 6 / zoom]);
+      fgCtx.beginPath();
+      fgCtx.moveTo(ruler.start.x, ruler.start.y);
+      fgCtx.lineTo(ruler.end.x, ruler.end.y);
+      fgCtx.stroke();
+      fgCtx.setLineDash([]);
+
+      for (const pt of [ruler.start, ruler.end]) {
+        fgCtx.beginPath();
+        fgCtx.arc(pt.x, pt.y, 5 / zoom, 0, Math.PI * 2);
+        fgCtx.fillStyle = "#f59e0b";
+        fgCtx.fill();
+        fgCtx.strokeStyle = "#0f172a";
+        fgCtx.lineWidth = 2 / zoom;
+        fgCtx.stroke();
+      }
+
+      const label = `${squares.toFixed(1)} sq · ${meters.toFixed(1)}m`;
+      const fontSize = 13 / zoom;
+      fgCtx.font = `bold ${fontSize}px 'Inter', sans-serif`;
+      const tw = fgCtx.measureText(label).width;
+      const mx = (ruler.start.x + ruler.end.x) / 2;
+      const my = (ruler.start.y + ruler.end.y) / 2 - 18 / zoom;
+      const bw = tw + 16 / zoom;
+      const bh = 24 / zoom;
+
+      fgCtx.fillStyle = "rgba(15, 23, 42, 0.94)";
+      fgCtx.fillRect(mx - bw / 2, my - bh / 2, bw, bh);
+      fgCtx.strokeStyle = "#f59e0b";
+      fgCtx.lineWidth = 1.5 / zoom;
+      fgCtx.strokeRect(mx - bw / 2, my - bh / 2, bw, bh);
+      fgCtx.fillStyle = "#fbbf24";
+      fgCtx.textAlign = "center";
+      fgCtx.textBaseline = "middle";
+      fgCtx.fillText(label, mx, my);
     }
-
-    const label = `${squares.toFixed(1)} sq · ${meters.toFixed(1)}m`;
-    const fontSize = 13 / zoom;
-    fgCtx.font = `bold ${fontSize}px 'Inter', sans-serif`;
-    const tw = fgCtx.measureText(label).width;
-    const mx = (ruler.start.x + ruler.end.x) / 2;
-    const my = (ruler.start.y + ruler.end.y) / 2 - 18 / zoom;
-    const bw = tw + 16 / zoom;
-    const bh = 24 / zoom;
-
-    fgCtx.fillStyle = "rgba(15, 23, 42, 0.94)";
-    fgCtx.fillRect(mx - bw / 2, my - bh / 2, bw, bh);
-    fgCtx.strokeStyle = "#f59e0b";
-    fgCtx.lineWidth = 1.5 / zoom;
-    fgCtx.strokeRect(mx - bw / 2, my - bh / 2, bw, bh);
-    fgCtx.fillStyle = "#fbbf24";
-    fgCtx.textAlign = "center";
-    fgCtx.textBaseline = "middle";
-    fgCtx.fillText(label, mx, my);
     fgCtx.restore();
   }
 

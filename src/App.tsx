@@ -51,6 +51,10 @@ export default function App() {
           bonuses: { ...DEFAULT_BONUSES, ...(c.bonuses || {}) },
           skills: c.skills ?? [],
           notes: c.notes ?? "",
+          avatarUrl: c.avatar_url ?? "",
+          inventory: c.inventory ?? [],
+          gold: c.gold ?? 0,
+          conditions: c.conditions ?? [],
         }));
         setChars(adaptados);
       } else {
@@ -98,6 +102,33 @@ export default function App() {
         setUser({ id: authUser.id, username, isAdmin: Boolean(profile?.is_admin) });
         await loadChars(authUser.id);
         if (!active) return;
+
+        // Verifica link de convite direto (?lobby=<id>)
+        const inviteLobbyId = new URLSearchParams(window.location.search).get("lobby");
+        if (inviteLobbyId) {
+          window.history.replaceState({}, "", window.location.pathname);
+          const { data: invData } = await supabase
+            .from("lobbies")
+            .select("id, name, owner_id, owner_user_id, is_public, created_at")
+            .eq("id", inviteLobbyId)
+            .maybeSingle();
+          if (active && invData) {
+            const row = invData as LobbyRow;
+            if (row.is_public || row.owner_user_id === authUser.id || Boolean(profile?.is_admin)) {
+              setLobby({
+                id: row.id,
+                name: row.name,
+                ownerId: row.owner_id,
+                ownerUserId: row.owner_user_id,
+                isPublic: row.is_public,
+                createdAt: row.created_at,
+              });
+              setScreen("role");
+              return;
+            }
+            showToast(`Mesa privada "${row.name}" — informe a senha para entrar.`, "info");
+          }
+        }
 
         // Tenta restaurar a sala em que o usuário estava antes do F5
         try {
@@ -154,7 +185,7 @@ export default function App() {
       active = false;
       subscription.unsubscribe();
     };
-  }, [loadChars]);
+  }, [loadChars, showToast]);
 
   // ── CRUD de Personagens via RLS ───────────────────────────────────────────
 
@@ -179,6 +210,10 @@ export default function App() {
         bonuses: ch.bonuses,
         skills: ch.skills,
         notes: ch.notes,
+        avatar_url: ch.avatarUrl ?? "",
+        inventory: ch.inventory ?? [],
+        gold: ch.gold ?? 0,
+        conditions: ch.conditions ?? [],
       });
       if (error) throw error;
     } catch (e) {
@@ -244,6 +279,31 @@ export default function App() {
     <LoginScreen onLogin={async u => {
       setUser(u);
       await loadChars(u.id);
+      const inviteLobbyId = new URLSearchParams(window.location.search).get("lobby");
+      if (inviteLobbyId) {
+        window.history.replaceState({}, "", window.location.pathname);
+        const { data: invData } = await supabase
+          .from("lobbies")
+          .select("id, name, owner_id, owner_user_id, is_public, created_at")
+          .eq("id", inviteLobbyId)
+          .maybeSingle();
+        if (invData) {
+          const row = invData as LobbyRow;
+          if (row.is_public || row.owner_user_id === u.id || u.isAdmin) {
+            setLobby({
+              id: row.id,
+              name: row.name,
+              ownerId: row.owner_id,
+              ownerUserId: row.owner_user_id,
+              isPublic: row.is_public,
+              createdAt: row.created_at,
+            });
+            setScreen("role");
+            return;
+          }
+          showToast(`Mesa privada "${row.name}" — informe a senha para entrar.`, "info");
+        }
+      }
       setScreen("lobbies");
     }} />
   );

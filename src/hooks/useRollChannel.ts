@@ -3,6 +3,8 @@ import { useEffect, useRef, useState, useCallback } from "react";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import { supabase } from "../lib/supabase";
 import type { AdvMode, RollBroadcast, RollLogRow } from "../types";
+import { parseDiceFormula, rollParsedFormula } from "../utils/diceFormula";
+import { playCritFailSound, playCritSound, playRollSound } from "../utils/soundFx";
 
 const rowToBroadcast = (row: RollLogRow): RollBroadcast => ({
   id: row.id,
@@ -18,20 +20,23 @@ const rowToBroadcast = (row: RollLogRow): RollBroadcast => ({
   isCrit: row.is_crit,
   isCritFail: row.is_crit_fail,
   isSecret: row.is_secret,
+  entryKind: "roll",
 });
 
-export function useRollChannel(lobbyId: string, userId: string, isMestre: boolean) {
+export function useRollChannel(lobbyId: string, userId: string, username: string, isMestre: boolean) {
   const [rolls, setRolls] = useState<RollBroadcast[]>([]);
   const [hasNew, setHasNew] = useState(false);
   const channelRef = useRef<RealtimeChannel | null>(null);
   const isSubscribedRef = useRef(false);
   const isMestreRef = useRef(isMestre);
+  const usernameRef = useRef(username.toLowerCase());
 
   useEffect(() => {
     isMestreRef.current = isMestre;
-  }, [isMestre]);
+    usernameRef.current = username.toLowerCase();
+  }, [isMestre, username]);
 
-  // Hidrata as últimas 30 rolagens persistidas da sala (protegido por RLS no banco)
+  // Hidrata as últimas 30 rolagens persistidas da sala
   useEffect(() => {
     let active = true;
     (async () => {
@@ -61,7 +66,16 @@ export function useRollChannel(lobbyId: string, userId: string, isMestre: boolea
       const incoming = msg.payload as RollBroadcast | undefined;
       if (!incoming) return;
 
-      if (incoming.isSecret && !isMestreRef.current) {
+      if (incoming.entryKind === "whisper") {
+        const target = (incoming.whisperTo || "").toLowerCase();
+        const sender = (incoming.senderUsername || "").toLowerCase();
+        const me = usernameRef.current;
+        const canSee =
+          sender === me ||
+          target === me ||
+          isMestreRef.current;
+        if (!canSee) return;
+      } else if (incoming.isSecret && !isMestreRef.current) {
         return;
       }
 
@@ -69,7 +83,7 @@ export function useRollChannel(lobbyId: string, userId: string, isMestre: boolea
         if (incoming.id && prev.some(r => r.id === incoming.id)) {
           return prev;
         }
-        return [incoming, ...prev].slice(0, 50);
+        return [incoming, ...prev].slice(0, 60);
       });
       setHasNew(true);
     });
@@ -96,41 +110,136 @@ export function useRollChannel(lobbyId: string, userId: string, isMestre: boolea
   }, [lobbyId]);
 
   const sendRoll = useCallback((payload: RollBroadcast) => {
+    const fullPayload: RollBroadcast = {
+      ...payload,
+      entryKind: payload.entryKind || "roll",
+      senderUsername: payload.senderUsername || usernameRef.current,
+    };
+
     if (channelRef.current && isSubscribedRef.current) {
       void channelRef.current.send({
         type: "broadcast",
         event: "new_roll",
-        payload,
+        payload: fullPayload,
       });
-    } else if (!payload.isSecret || isMestreRef.current) {
-      setRolls(prev => [payload, ...prev.filter(r => r.id !== payload.id)].slice(0, 50));
+    } else if (!fullPayload.isSecret || isMestreRef.current) {
+      setRolls(prev => [fullPayload, ...prev.filter(r => r.id !== fullPayload.id)].slice(0, 60));
     }
 
-    // Persiste no Postgres para sobreviver a F5 e jogadores que entram depois
-    void supabase
-      .from("roll_logs")
-      .insert({
-        id: payload.id,
-        lobby_id: lobbyId,
-        user_id: userId,
-        char_name: payload.charName,
-        dice: payload.dice,
-        res: payload.res,
-        attr: payload.attr || "",
-        skill_name: payload.skillName || "",
-        total: payload.total,
-        bpd: payload.bpd,
-        fb: payload.fb,
-        is_crit: payload.isCrit,
-        is_crit_fail: payload.isCritFail,
-        is_secret: payload.isSecret,
-        adv_mode: payload.advMode || "normal",
-        created_at: Date.now(),
-      })
-      .then(({ error }) => {
-        if (error) console.warn("Erro ao persistir rolagem:", error);
-      });
+    if (fullPayload.entryKind === "roll") {
+      void supabase
+        .from("roll_logs")
+        .insert({
+          id: fullPayload.id,
+          lobby_id: lobbyId,
+          user_id: userId,
+          char_name: fullPayload.charName,
+          dice: fullPayload.dice,
+          res: fullPayload.res,
+          attr: fullPayload.attr || "",
+          skill_name: fullPayload.skillName || "",
+          total: fullPayload.total,
+          bpd: fullPayload.bpd,
+          fb: fullPayload.fb,
+          is_crit: fullPayload.isCrit,
+          is_crit_fail: fullPayload.isCritFail,
+          is_secret: fullPayload.isSecret,
+          adv_mode: fullPayload.advMode || "normal",
+          created_at: Date.now(),
+        })
+        .then(({ error }) => {
+          if (error) console.warn("Erro ao persistir rolagem:", error);
+        });
+    }
   }, [lobbyId, userId]);
+
+  const sendChatCommand = useCallback((rawInput: string, charName: string): { ok: boolean; info?: string } => {
+    const text = rawInput.trim();
+    if (!text) return { ok: false };
+
+    // Comando /r <fórmula> [rótulo]
+    if (text.startsWith("/r ") || text.startsWith("/roll ")) {
+      const rest = text.replace(/^\/r(?:oll)?\s+/i, "").trim();
+      const firstSpace = rest.indexOf(" ");
+      const formulaStr = firstSpace === -1 ? rest : rest.slice(0, firstSpace);
+      const labelNote = firstSpace === -1 ? "" : rest.slice(firstSpace + 1).trim();
+      const parsed = parseDiceFormula(formulaStr);
+      if (!parsed) {
+        return { ok: false, info: "Fórmula inválida. Exemplo: /r 2d6+3 ataque" };
+      }
+      const res = rollParsedFormula(parsed);
+      if (res.isCrit) playCritSound();
+      else if (res.isFail) playCritFailSound();
+      else playRollSound();
+
+      sendRoll({
+        id: Date.now() + Math.floor(Math.random() * 1000),
+        charName,
+        dice: res.label,
+        res: res.rolls,
+        attr: "",
+        skillName: labelNote || undefined,
+        total: res.total,
+        bpd: 0,
+        fb: res.flatBonus,
+        isCrit: res.isCrit,
+        isCritFail: res.isFail,
+        isSecret: false,
+        entryKind: "roll",
+      });
+      return { ok: true };
+    }
+
+    // Comando /w <alvo> <mensagem> (sussurro)
+    if (text.startsWith("/w ")) {
+      const rest = text.slice(3).trim();
+      const sp = rest.indexOf(" ");
+      if (sp === -1) {
+        return { ok: false, info: "Uso: /w mestre sua mensagem secreta" };
+      }
+      const target = rest.slice(0, sp).trim();
+      const message = rest.slice(sp + 1).trim();
+      if (!target || !message) return { ok: false };
+
+      sendRoll({
+        id: Date.now() + Math.floor(Math.random() * 1000),
+        charName,
+        dice: "",
+        res: [],
+        attr: "",
+        total: 0,
+        bpd: 0,
+        fb: 0,
+        isCrit: false,
+        isCritFail: false,
+        isSecret: true,
+        entryKind: "whisper",
+        message,
+        whisperTo: target,
+        senderUsername: usernameRef.current,
+      });
+      return { ok: true };
+    }
+
+    // Mensagem normal em personagem
+    sendRoll({
+      id: Date.now() + Math.floor(Math.random() * 1000),
+      charName,
+      dice: "",
+      res: [],
+      attr: "",
+      total: 0,
+      bpd: 0,
+      fb: 0,
+      isCrit: false,
+      isCritFail: false,
+      isSecret: false,
+      entryKind: "chat",
+      message: text,
+      senderUsername: usernameRef.current,
+    });
+    return { ok: true };
+  }, [sendRoll]);
 
   const clearRolls = useCallback(() => {
     setRolls([]);
@@ -153,5 +262,5 @@ export function useRollChannel(lobbyId: string, userId: string, isMestre: boolea
     setHasNew(false);
   }, []);
 
-  return { rolls, hasNew, sendRoll, clearRolls, markRead };
+  return { rolls, hasNew, sendRoll, sendChatCommand, clearRolls, markRead };
 }

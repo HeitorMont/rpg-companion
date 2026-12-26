@@ -2,7 +2,7 @@
 import { useState, useEffect, useCallback, memo } from "react";
 import type { Bonuses, Character, CharacterRow, Member } from "../types";
 import { supabase } from "../lib/supabase";
-import { ATTRS, bc, calcBarPct, getAttrBonus, getHpBarColor, getResourceMeta } from "../utils/constants";
+import { ATTRS, CONDITIONS, bc, calcBarPct, getAttrBonus, getHpBarColor, getResourceMeta } from "../utils/constants";
 import { SkillPanel } from "./DiceRoller";
 
 const DEFAULT_BONUSES: Bonuses = {
@@ -11,9 +11,30 @@ const DEFAULT_BONUSES: Bonuses = {
 
 interface PartyPanelProps {
   members: Member[];
+  onSpawnCharToken?: (char: Character) => void;
 }
 
-const PartyPanel = memo(function PartyPanel({ members }: PartyPanelProps) {
+const mapRow = (c: CharacterRow): Character => ({
+  id: c.id,
+  owner: c.owner,
+  name: c.name,
+  classe: c.classe ?? "",
+  raca: c.raca ?? "",
+  nivel: c.nivel ?? 1,
+  hp: c.hp ?? 10,
+  hpMax: c.hp_max ?? 10,
+  vigor: c.vigor ?? 0,
+  vigorMax: c.vigor_max ?? 0,
+  bonuses: { ...DEFAULT_BONUSES, ...(c.bonuses || {}) },
+  skills: c.skills ?? [],
+  notes: c.notes ?? "",
+  avatarUrl: c.avatar_url ?? "",
+  inventory: c.inventory ?? [],
+  gold: c.gold ?? 0,
+  conditions: c.conditions ?? [],
+});
+
+const PartyPanel = memo(function PartyPanel({ members, onSpawnCharToken }: PartyPanelProps) {
   const [partyChars, setPartyChars] = useState<Character[]>([]);
   const [expandedId, setExpandedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -33,22 +54,7 @@ const PartyPanel = memo(function PartyPanel({ members }: PartyPanelProps) {
     try {
       const { data, error } = await supabase.from("characters").select("*").in("id", ids);
       if (!error && data) {
-        const mapped: Character[] = (data as CharacterRow[]).map(c => ({
-          id: c.id,
-          owner: c.owner,
-          name: c.name,
-          classe: c.classe ?? "",
-          raca: c.raca ?? "",
-          nivel: c.nivel ?? 1,
-          hp: c.hp ?? 10,
-          hpMax: c.hp_max ?? 10,
-          vigor: c.vigor ?? 0,
-          vigorMax: c.vigor_max ?? 0,
-          bonuses: { ...DEFAULT_BONUSES, ...(c.bonuses || {}) },
-          skills: c.skills ?? [],
-          notes: c.notes ?? "",
-        }));
-        setPartyChars(mapped);
+        setPartyChars((data as CharacterRow[]).map(mapRow));
       }
     } catch (err) {
       console.warn("Erro ao carregar fichas do grupo:", err);
@@ -59,29 +65,13 @@ const PartyPanel = memo(function PartyPanel({ members }: PartyPanelProps) {
   useEffect(() => {
     let active = true;
     const ids = idsKey ? idsKey.split(",") : [];
-    if (ids.length === 0) {
-      return;
-    }
+    if (ids.length === 0) return;
+
     (async () => {
       try {
         const { data, error } = await supabase.from("characters").select("*").in("id", ids);
         if (!active || error || !data) return;
-        const mapped: Character[] = (data as CharacterRow[]).map(c => ({
-          id: c.id,
-          owner: c.owner,
-          name: c.name,
-          classe: c.classe ?? "",
-          raca: c.raca ?? "",
-          nivel: c.nivel ?? 1,
-          hp: c.hp ?? 10,
-          hpMax: c.hp_max ?? 10,
-          vigor: c.vigor ?? 0,
-          vigorMax: c.vigor_max ?? 0,
-          bonuses: { ...DEFAULT_BONUSES, ...(c.bonuses || {}) },
-          skills: c.skills ?? [],
-          notes: c.notes ?? "",
-        }));
-        setPartyChars(mapped);
+        setPartyChars((data as CharacterRow[]).map(mapRow));
       } catch (err) {
         console.warn("Erro ao carregar fichas do grupo:", err);
       }
@@ -119,24 +109,45 @@ const PartyPanel = memo(function PartyPanel({ members }: PartyPanelProps) {
         displayedChars.map(c => {
           const resMeta = getResourceMeta(c.bonuses);
           const isExp = expandedId === c.id;
+          const activeConds = CONDITIONS.filter(cond => (c.conditions ?? []).includes(cond.id));
+
           return (
             <div key={c.id} style={{ background: "#1e293b", border: "1px solid #334155", borderRadius: "12px", padding: "12px", display: "grid", gap: "8px" }}>
               <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "8px" }}>
-                <div>
-                  <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
-                    <span style={{ fontWeight: "bold", fontSize: "15px", color: "#f8fafc" }}>{c.name}</span>
-                    <span style={{ background: "#0f172a", borderRadius: "10px", padding: "1px 7px", fontSize: "11px", color: "#f59e0b" }}>Nv.{c.nivel}</span>
-                    {c.classe && <span style={{ fontSize: "12px", color: "#94a3b8" }}>{c.classe}</span>}
+                <div style={{ display: "flex", alignItems: "center", gap: "8px", minWidth: 0 }}>
+                  {c.avatarUrl && (
+                    <img src={c.avatarUrl} alt={c.name} style={{ width: "40px", height: "40px", borderRadius: "9px", objectFit: "cover", border: "1px solid #475569", flexShrink: 0 }} />
+                  )}
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                      <span style={{ fontWeight: "bold", fontSize: "15px", color: "#f8fafc" }}>{c.name}</span>
+                      <span style={{ background: "#0f172a", borderRadius: "10px", padding: "1px 7px", fontSize: "11px", color: "#f59e0b" }}>Nv.{c.nivel}</span>
+                      {c.classe && <span style={{ fontSize: "12px", color: "#94a3b8" }}>{c.classe}</span>}
+                    </div>
+                    <div style={{ fontSize: "11px", color: "#64748b" }}>
+                      @{c.owner}{c.raca ? ` · ${c.raca}` : ""}{(c.gold ?? 0) > 0 ? ` · 🪙 ${c.gold}` : ""}
+                    </div>
                   </div>
-                  <div style={{ fontSize: "11px", color: "#64748b" }}>Jogador: @{c.owner}{c.raca ? ` · ${c.raca}` : ""}</div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setExpandedId(isExp ? null : c.id)}
-                  style={{ background: "#0f172a", color: "#94a3b8", border: "1px solid #334155", borderRadius: "7px", padding: "4px 9px", fontSize: "11px", cursor: "pointer" }}
-                >
-                  {isExp ? "▲ Fechar" : "▼ Detalhes"}
-                </button>
+                <div style={{ display: "flex", gap: "4px", flexShrink: 0 }}>
+                  {onSpawnCharToken && c.avatarUrl && (
+                    <button
+                      type="button"
+                      title="Jogar avatar como token controlável no mapa"
+                      onClick={() => onSpawnCharToken(c)}
+                      style={{ background: "#1e3a5f", color: "#60a5fa", border: "1px solid #2563eb", borderRadius: "7px", padding: "4px 8px", fontSize: "11px", fontWeight: "bold", cursor: "pointer" }}
+                    >
+                      ♟️ Mapa
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setExpandedId(isExp ? null : c.id)}
+                    style={{ background: "#0f172a", color: "#94a3b8", border: "1px solid #334155", borderRadius: "7px", padding: "4px 8px", fontSize: "11px", cursor: "pointer" }}
+                  >
+                    {isExp ? "▲" : "▼"}
+                  </button>
+                </div>
               </div>
 
               <div style={{ display: "grid", gridTemplateColumns: c.vigorMax > 0 ? "1fr 1fr" : "1fr", gap: "8px" }}>
@@ -156,6 +167,16 @@ const PartyPanel = memo(function PartyPanel({ members }: PartyPanelProps) {
                 )}
               </div>
 
+              {activeConds.length > 0 && (
+                <div style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
+                  {activeConds.map(cond => (
+                    <span key={cond.id} style={{ fontSize: "10px", padding: "1px 6px", borderRadius: "10px", background: `${cond.color}22`, color: cond.color, border: `1px solid ${cond.color}55`, fontWeight: "bold" }}>
+                      {cond.icon} {cond.label}
+                    </span>
+                  ))}
+                </div>
+              )}
+
               <div style={{ display: "flex", gap: "3px", flexWrap: "wrap" }}>
                 {ATTRS.map(a => {
                   const val = getAttrBonus(c.bonuses, a.key);
@@ -170,6 +191,18 @@ const PartyPanel = memo(function PartyPanel({ members }: PartyPanelProps) {
               {isExp && (
                 <div style={{ borderTop: "1px solid #334155", paddingTop: "8px", display: "grid", gap: "8px" }}>
                   <SkillPanel char={c} />
+                  {(c.inventory?.length ?? 0) > 0 && (
+                    <div style={{ background: "#0f172a", borderRadius: "8px", padding: "8px 10px", fontSize: "12px", color: "#cbd5e1" }}>
+                      <div style={{ fontSize: "10px", fontWeight: "bold", color: "#f59e0b", marginBottom: "4px" }}>🎒 INVENTÁRIO ({c.inventory?.length})</div>
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: "5px" }}>
+                        {c.inventory?.map(it => (
+                          <span key={it.id} style={{ background: "#1e293b", border: `1px solid ${it.equipped ? "#22c55e66" : "#334155"}`, borderRadius: "6px", padding: "2px 7px", fontSize: "11px" }}>
+                            {it.equipped ? "✓ " : ""}{it.name} ×{it.qty}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   {c.notes && (
                     <div style={{ background: "#0f172a", borderRadius: "8px", padding: "8px 10px", fontSize: "12px", color: "#94a3b8", whiteSpace: "pre-line" }}>
                       <div style={{ fontSize: "10px", fontWeight: "bold", color: "#64748b", marginBottom: "4px" }}>ANOTAÇÕES</div>

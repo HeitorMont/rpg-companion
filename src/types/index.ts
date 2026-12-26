@@ -13,10 +13,14 @@ export type CanvasTool =
   | "eraser"
   | "ping"
   | "ruler"
+  | "area"
   | "fog_reveal"
   | "fog_hide";
 
 export type AdvMode = "normal" | "advantage" | "disadvantage";
+
+export type TimeOfDay = "amanhecer" | "dia" | "entardecer" | "noite";
+export type WeatherType = "limpo" | "nublado" | "chuva" | "tempestade" | "neblina" | "neve";
 
 export interface User {
   id: string;
@@ -37,6 +41,14 @@ export interface Skill {
   cost: string;
   damage: string;
   cooldown: string;
+}
+
+export interface InventoryItem {
+  id: string;
+  name: string;
+  qty: number;
+  equipped?: boolean;
+  notes?: string;
 }
 
 export interface Bonuses {
@@ -66,6 +78,10 @@ export interface Character {
   bonuses: Bonuses;
   skills: Skill[];
   notes: string;
+  avatarUrl?: string;
+  inventory?: InventoryItem[];
+  gold?: number;
+  conditions?: string[];
 }
 
 export interface Lobby {
@@ -98,6 +114,7 @@ export interface ImageObj {
   hp?: number;
   hpMax?: number;
   borderColor?: string;
+  ownerUsername?: string;
 }
 
 export interface Point {
@@ -122,6 +139,7 @@ export interface FogStroke {
 export interface RulerMeasurement {
   start: Point;
   end: Point;
+  kind?: "line" | "area";
 }
 
 export interface PingObj {
@@ -174,6 +192,11 @@ export interface RollBroadcast {
   isCrit: boolean;
   isCritFail: boolean;
   isSecret: boolean;
+  // Suporte a chat integrado e sussurros
+  entryKind?: "roll" | "chat" | "whisper";
+  message?: string;
+  senderUsername?: string;
+  whisperTo?: string;
 }
 
 export interface Combatant {
@@ -185,7 +208,8 @@ export interface Combatant {
   hpMax?: number;
   charId?: string | null;
   ownerUsername?: string;
-  conditions?: string;
+  avatarUrl?: string;
+  conditions?: string[];
 }
 
 export interface CombatState {
@@ -193,6 +217,20 @@ export interface CombatState {
   turnIndex: number;
   round: number;
   active: boolean;
+}
+
+export interface SceneState {
+  timeOfDay: TimeOfDay;
+  weather: WeatherType;
+  dayCount: number;
+  showBanner: boolean;
+}
+
+export interface HandoutPayload {
+  id: string;
+  title: string;
+  imageUrl: string;
+  sender: string;
 }
 
 // ── Linhas retornadas pelo Supabase ──────────────────────────────────────────
@@ -212,6 +250,10 @@ export interface CharacterRow {
   bonuses: Bonuses | null;
   skills: Skill[] | null;
   notes: string | null;
+  avatar_url?: string | null;
+  inventory?: InventoryItem[] | null;
+  gold?: number | null;
+  conditions?: string[] | null;
 }
 
 export interface LobbyRow {

@@ -1,8 +1,9 @@
 // src/components/DiceRoller.tsx
 import { useState, useEffect, useRef, memo } from "react";
 import type { AdvMode, AttrKey, Character, RollBroadcast, RollRecord, Skill } from "../types";
-import { DICE, ATTRS, TC, TI, bc, calcBarPct, getAttrBonus, getHpBarColor, getResourceMeta } from "../utils/constants";
+import { DICE, ATTRS, CONDITIONS, TC, TI, bc, calcBarPct, getAttrBonus, getHpBarColor, getResourceMeta } from "../utils/constants";
 import { parseDiceFormula, parseResourceCost, rollParsedFormula } from "../utils/diceFormula";
+import { playCritFailSound, playCritSound, playRollSound } from "../utils/soundFx";
 import { useToast } from "../hooks/useToast";
 
 interface SkillPanelProps {
@@ -111,6 +112,7 @@ const DiceRoller = memo(function DiceRoller({
   const [dispRes, setDispRes] = useState<number[] | null>(null);
   const [lastR, setLastR] = useState<RollRecord | null>(null);
   const [showSkills, setShowSkills] = useState(true);
+  const [showInventory, setShowInventory] = useState(false);
 
   const rollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -137,6 +139,21 @@ const DiceRoller = memo(function DiceRoller({
     const nextVal = Math.max(0, maxVal > 0 ? Math.min(maxVal, activeChar[field] + delta) : activeChar[field] + delta);
     if (nextVal === activeChar[field]) return;
     onQuickUpdateChar({ ...activeChar, [field]: nextVal });
+  };
+
+  const toggleCondition = (condId: string) => {
+    if (!activeChar || !onQuickUpdateChar) return;
+    const list = activeChar.conditions ?? [];
+    const next = list.includes(condId) ? list.filter(x => x !== condId) : [...list, condId];
+    onQuickUpdateChar({ ...activeChar, conditions: next });
+  };
+
+  const adjustItemQty = (itemId: string, delta: number) => {
+    if (!activeChar || !onQuickUpdateChar) return;
+    const nextInv = (activeChar.inventory ?? []).map(it =>
+      it.id === itemId ? { ...it, qty: Math.max(0, it.qty + delta) } : it,
+    );
+    onQuickUpdateChar({ ...activeChar, inventory: nextInv });
   };
 
   const handleUseSkill = (skill: Skill) => {
@@ -193,6 +210,10 @@ const DiceRoller = memo(function DiceRoller({
         isCritFail: result.isFail,
         isSecret,
       });
+
+      if (result.isCrit) playCritSound();
+      else if (result.isFail) playCritFailSound();
+      else playRollSound();
 
       showToast(`⚡ ${skill.name}: ${result.total} (${result.label})`, result.isCrit ? "success" : "info");
     } else {
@@ -264,6 +285,10 @@ const DiceRoller = memo(function DiceRoller({
         setHist(p => [r, ...p.slice(0, 14)]);
         setRolling(false);
 
+        if (isCrit) playCritSound();
+        else if (isFail) playCritFailSound();
+        else playRollSound();
+
         onSendRoll({
           id: r.id,
           charName: activeChar ? activeChar.name : (isMestre ? "Mestre" : username),
@@ -302,9 +327,13 @@ const DiceRoller = memo(function DiceRoller({
       {activeChar && (
         <div style={{ background: "#1e293b", border: "1px solid #334155", borderRadius: "12px", padding: "12px" }}>
           <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px", flexWrap: "wrap" }}>
+            {activeChar.avatarUrl && (
+              <img src={activeChar.avatarUrl} alt={activeChar.name} style={{ width: "36px", height: "36px", borderRadius: "8px", objectFit: "cover", border: "1px solid #475569" }} />
+            )}
             <span style={{ fontWeight: "bold", fontSize: "15px" }}>{activeChar.name}</span>
             <span style={{ background: "#0f172a", borderRadius: "10px", padding: "1px 8px", fontSize: "11px", color: "#f59e0b" }}>Nv.{activeChar.nivel}</span>
             {activeChar.classe && <span style={{ fontSize: "12px", color: "#94a3b8" }}>{activeChar.classe}</span>}
+            {(activeChar.gold ?? 0) > 0 && <span style={{ marginLeft: "auto", fontSize: "11px", color: "#fbbf24", fontWeight: "bold" }}>🪙 {activeChar.gold}</span>}
           </div>
 
           <div style={{ display: "grid", gap: "8px", marginBottom: "8px" }}>
@@ -347,7 +376,7 @@ const DiceRoller = memo(function DiceRoller({
             )}
           </div>
 
-          <div style={{ display: "flex", gap: "3px", flexWrap: "wrap" }}>
+          <div style={{ display: "flex", gap: "3px", flexWrap: "wrap", marginBottom: "8px" }}>
             {ATTRS.map(a => {
               const val = getAttrBonus(activeChar.bonuses, a.key);
               return (
@@ -357,6 +386,34 @@ const DiceRoller = memo(function DiceRoller({
               );
             })}
           </div>
+
+          {onQuickUpdateChar && (
+            <div style={{ display: "flex", gap: "4px", flexWrap: "wrap" }}>
+              {CONDITIONS.map(cond => {
+                const active = (activeChar.conditions ?? []).includes(cond.id);
+                return (
+                  <button
+                    key={cond.id}
+                    type="button"
+                    title={cond.label}
+                    onClick={() => toggleCondition(cond.id)}
+                    style={{
+                      background: active ? `${cond.color}25` : "#0f172a",
+                      color: active ? cond.color : "#475569",
+                      border: `1px solid ${active ? cond.color : "#1e293b"}`,
+                      borderRadius: "10px",
+                      padding: "2px 6px",
+                      fontSize: "10px",
+                      fontWeight: active ? "bold" : "normal",
+                      cursor: "pointer",
+                    }}
+                  >
+                    {cond.icon}{active ? ` ${cond.label}` : ""}
+                  </button>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
 
@@ -534,6 +591,33 @@ const DiceRoller = memo(function DiceRoller({
             <span style={{ color: "#64748b", fontSize: "12px" }}>{showSkills ? "▲" : "▼"} ({activeChar.skills.length})</span>
           </div>
           {showSkills && <div style={{ marginTop: "10px" }}><SkillPanel char={activeChar} onUseSkill={handleUseSkill} /></div>}
+        </div>
+      )}
+
+      {activeChar && (activeChar.inventory?.length ?? 0) > 0 && (
+        <div style={{ background: "#1e293b", border: "1px solid #334155", borderRadius: "10px", padding: "12px" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", cursor: "pointer" }} onClick={() => setShowInventory(s => !s)}>
+            <span style={{ color: "#f59e0b", fontSize: "13px", fontWeight: "bold" }}>🎒 Inventário</span>
+            <span style={{ color: "#64748b", fontSize: "12px" }}>{showInventory ? "▲" : "▼"} ({activeChar.inventory?.length})</span>
+          </div>
+          {showInventory && (
+            <div style={{ marginTop: "8px", display: "grid", gap: "5px" }}>
+              {activeChar.inventory?.map(it => (
+                <div key={it.id} style={{ display: "flex", alignItems: "center", gap: "6px", background: "#0f172a", borderRadius: "7px", padding: "6px 8px", border: `1px solid ${it.equipped ? "#22c55e44" : "#1e293b"}` }}>
+                  <span style={{ fontSize: "12px", color: it.equipped ? "#4ade80" : "#e2e8f0", flex: 1 }}>
+                    {it.equipped ? "✓ " : ""}{it.name}
+                  </span>
+                  {onQuickUpdateChar && (
+                    <button type="button" onClick={() => adjustItemQty(it.id, -1)} style={quickBtnStyle}>−</button>
+                  )}
+                  <span style={{ fontSize: "12px", fontWeight: "bold", color: "#fbbf24", minWidth: "24px", textAlign: "center" }}>×{it.qty}</span>
+                  {onQuickUpdateChar && (
+                    <button type="button" onClick={() => adjustItemQty(it.id, 1)} style={quickBtnStyle}>+</button>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       )}
 

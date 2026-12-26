@@ -3,8 +3,9 @@ import { useState, useEffect, useRef, useCallback, memo } from "react";
 import type { RealtimeChannel } from "@supabase/supabase-js";
 import type { Character, Combatant, CombatState, Member, RollBroadcast } from "../types";
 import { supabase } from "../lib/supabase";
-import { I, getAttrBonus, getHpBarColor, calcBarPct } from "../utils/constants";
+import { I, CONDITIONS, getAttrBonus, getHpBarColor, calcBarPct } from "../utils/constants";
 import { useToast } from "../hooks/useToast";
+import { playTurnSound } from "../utils/soundFx";
 
 const mkId = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
 
@@ -101,6 +102,9 @@ const CombatTracker = memo(function CombatTracker({
     canal.on("broadcast", { event: "combat_sync" }, (msg) => {
       const next = msg.payload as CombatState | undefined;
       if (!next) return;
+      if (next.active && next.entries[next.turnIndex]?.ownerUsername === username) {
+        playTurnSound();
+      }
       setCombat(next);
     });
 
@@ -127,7 +131,7 @@ const CombatTracker = memo(function CombatTracker({
       channelRef.current = null;
       void supabase.removeChannel(canal);
     };
-  }, [lobbyId, isMestre, persistCombat]);
+  }, [lobbyId, isMestre, persistCombat, username]);
 
   const handleAddCombatant = () => {
     const name = newName.trim();
@@ -272,6 +276,16 @@ const CombatTracker = memo(function CombatTracker({
       turnIndex: safeIdx,
       active: nextEntries.length > 0 ? combat.active : false,
     });
+  };
+
+  const toggleCombatantCondition = (entryId: string, condId: string) => {
+    const nextEntries = combat.entries.map(e => {
+      if (e.id !== entryId) return e;
+      const list = e.conditions ?? [];
+      const next = list.includes(condId) ? list.filter(x => x !== condId) : [...list, condId];
+      return { ...e, conditions: next };
+    });
+    persistCombat({ ...combat, entries: nextEntries });
   };
 
   const resetCombat = () => {
@@ -425,6 +439,37 @@ const CombatTracker = memo(function CombatTracker({
                     <div style={{ background: "#1e293b", borderRadius: "4px", height: "5px" }}>
                       <div style={{ background: getHpBarColor(entry.hp!, entry.hpMax!), width: `${calcBarPct(entry.hp!, entry.hpMax!)}%`, height: "100%", borderRadius: "4px" }} />
                     </div>
+                  </div>
+                )}
+
+                {/* Condições do combatente */}
+                {(isMestre || (entry.conditions && entry.conditions.length > 0)) && (
+                  <div style={{ display: "flex", gap: "4px", flexWrap: "wrap", alignItems: "center" }}>
+                    {CONDITIONS.filter(cond => isMestre || (entry.conditions ?? []).includes(cond.id)).map(cond => {
+                      const active = (entry.conditions ?? []).includes(cond.id);
+                      if (!isMestre && !active) return null;
+                      return (
+                        <button
+                          key={cond.id}
+                          type="button"
+                          disabled={!isMestre}
+                          title={cond.label}
+                          onClick={() => isMestre && toggleCombatantCondition(entry.id, cond.id)}
+                          style={{
+                            background: active ? `${cond.color}26` : "#0f172a",
+                            color: active ? cond.color : "#475569",
+                            border: `1px solid ${active ? cond.color : "#1e293b"}`,
+                            borderRadius: "10px",
+                            padding: "1px 6px",
+                            fontSize: "10px",
+                            fontWeight: active ? "bold" : "normal",
+                            cursor: isMestre ? "pointer" : "default",
+                          }}
+                        >
+                          {cond.icon}{active ? ` ${cond.label}` : ""}
+                        </button>
+                      );
+                    })}
                   </div>
                 )}
               </div>

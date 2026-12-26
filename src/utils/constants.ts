@@ -1,4 +1,4 @@
-import type { AttrKey, Bonuses, ResourceName } from "../types";
+import type { AttrKey, Bonuses, ResourceName, TimeOfDay, WeatherType } from "../types";
 
 // 🎲 Tipos de dados disponíveis para a rolagem no painel do jogador/mestre
 export const DICE = [4, 6, 8, 10, 12, 20, 100] as const;
@@ -66,6 +66,34 @@ export const getHpBarColor = (current: number, max: number): string => {
   const ratio = max > 0 ? current / max : 0;
   return ratio > 0.5 ? "#22c55e" : ratio > 0.25 ? "#eab308" : "#ef4444";
 };
+
+// 🩸 Condições / Status de combate
+export const CONDITIONS: ReadonlyArray<{ id: string; icon: string; label: string; color: string }> = [
+  { id: "sangrando", icon: "🩸", label: "Sangrando", color: "#ef4444" },
+  { id: "envenenado", icon: "☠️", label: "Envenenado", color: "#22c55e" },
+  { id: "atordoado", icon: "⚡", label: "Atordoado", color: "#eab308" },
+  { id: "queimando", icon: "🔥", label: "Queimando", color: "#f97316" },
+  { id: "lento", icon: "❄️", label: "Lento", color: "#38bdf8" },
+  { id: "protegido", icon: "🛡️", label: "Protegido", color: "#60a5fa" },
+  { id: "buffado", icon: "✨", label: "Buffado", color: "#c084fc" },
+  { id: "invisivel", icon: "👁️", label: "Invisível", color: "#94a3b8" },
+];
+
+export const TIMES_OF_DAY: ReadonlyArray<{ id: TimeOfDay; icon: string; label: string }> = [
+  { id: "amanhecer", icon: "🌅", label: "Amanhecer" },
+  { id: "dia", icon: "☀️", label: "Dia" },
+  { id: "entardecer", icon: "🌇", label: "Entardecer" },
+  { id: "noite", icon: "🌙", label: "Noite" },
+];
+
+export const WEATHERS: ReadonlyArray<{ id: WeatherType; icon: string; label: string }> = [
+  { id: "limpo", icon: "🌤️", label: "Limpo" },
+  { id: "nublado", icon: "☁️", label: "Nublado" },
+  { id: "chuva", icon: "🌧️", label: "Chuva" },
+  { id: "tempestade", icon: "⛈️", label: "Tempestade" },
+  { id: "neblina", icon: "🌫️", label: "Neblina" },
+  { id: "neve", icon: "❄️", label: "Neve" },
+];
 
 // 💅 Estilo padrão para os Inputs e Selects do sistema
 export const I = {

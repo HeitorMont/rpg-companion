@@ -1,12 +1,20 @@
 // src/components/CharEditor.tsx
-import { useState } from "react";
-import type { AttrKey, Bonuses, Character, ResourceName, Skill } from "../types";
-import { I, ATTRS, getAttrBonus } from "../utils/constants";
+import { useState, useRef } from "react";
+import type { ChangeEvent } from "react";
+import type { AttrKey, Bonuses, Character, InventoryItem, ResourceName, Skill } from "../types";
+import { I, ATTRS, CONDITIONS, getAttrBonus } from "../utils/constants";
+import { supabase } from "../lib/supabase";
+import { useToast } from "../hooks/useToast";
 
 const fBon = (): Bonuses => ({ for: 0, des: 0, con: 0, int: 0, sab: 0, car: 0, sob: 0, sor: 0, fe: 0, resourceName: "Vigor" });
 const mkId = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
 const fSkill = (): Skill => ({ id: mkId(), name: "", type: "ativa", description: "", cost: "", damage: "", cooldown: "" });
-const fChar = (own: string): Character => ({ id: mkId(), owner: own, name: "", classe: "", raca: "", nivel: 1, hp: 10, hpMax: 10, vigor: 0, vigorMax: 0, bonuses: fBon(), skills: [], notes: "" });
+const fItem = (): InventoryItem => ({ id: mkId(), name: "", qty: 1, equipped: false, notes: "" });
+const fChar = (own: string): Character => ({
+  id: mkId(), owner: own, name: "", classe: "", raca: "", nivel: 1,
+  hp: 10, hpMax: 10, vigor: 0, vigorMax: 0, bonuses: fBon(), skills: [], notes: "",
+  avatarUrl: "", inventory: [], gold: 0, conditions: [],
+});
 
 const SI = { ...I, padding: "6px 8px", fontSize: "13px" };
 
@@ -43,7 +51,71 @@ function SkillEditor({ skills = [], onChange }: { skills: Skill[]; onChange: (s:
           <textarea style={{ ...SI, minHeight: "48px", resize: "vertical" }} placeholder="Descrição..." value={s.description} onChange={e => upd(s.id, "description", e.target.value)} />
         </div>
       ))}
-      {!skills.length && <div style={{ textAlign: "center", color: "#374151", fontSize: "12px", padding: "10px" }}>Nenhuma habilidade.</div>}
+      {!skills.length && <div style={{ textAlign: "center", color: "#374151", fontSize: "12px", padding: "8px" }}>Nenhuma habilidade.</div>}
+    </div>
+  );
+}
+
+function InventoryEditor({
+  items = [],
+  gold = 0,
+  onChangeItems,
+  onChangeGold,
+}: {
+  items: InventoryItem[];
+  gold: number;
+  onChangeItems: (list: InventoryItem[]) => void;
+  onChangeGold: (g: number) => void;
+}) {
+  const add = () => onChangeItems([...items, fItem()]);
+  const upd = (id: string, patch: Partial<InventoryItem>) =>
+    onChangeItems(items.map(it => (it.id === id ? { ...it, ...patch } : it)));
+  const del = (id: string) => onChangeItems(items.filter(it => it.id !== id));
+
+  return (
+    <div>
+      <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px", gap: "8px", flexWrap: "wrap" }}>
+        <label style={{ color: "#f59e0b", fontSize: "13px", fontWeight: "bold" }}>🎒 Inventário ({items.length})</label>
+        <div style={{ display: "flex", alignItems: "center", gap: "6px" }}>
+          <span style={{ fontSize: "12px", color: "#fbbf24", fontWeight: "bold" }}>🪙 Moedas:</span>
+          <input
+            type="number"
+            min={0}
+            value={gold}
+            onChange={e => onChangeGold(Math.max(0, parseInt(e.target.value, 10) || 0))}
+            style={{ ...SI, width: "76px", textAlign: "center", padding: "4px 6px" }}
+          />
+          <button type="button" onClick={add} style={{ background: "#1e3a5f", color: "#60a5fa", border: "1px solid #1e40af", borderRadius: "6px", padding: "4px 10px", cursor: "pointer", fontSize: "12px" }}>+ Item</button>
+        </div>
+      </div>
+
+      {items.map(it => (
+        <div key={it.id} style={{ background: "#111827", borderRadius: "8px", padding: "8px", marginBottom: "6px", border: "1px solid #1f2937", display: "grid", gridTemplateColumns: "auto 1fr 64px auto", gap: "6px", alignItems: "center" }}>
+          <input
+            type="checkbox"
+            title="Item equipado"
+            checked={Boolean(it.equipped)}
+            onChange={e => upd(it.id, { equipped: e.target.checked })}
+            style={{ accentColor: "#22c55e", width: "15px", height: "15px", cursor: "pointer" }}
+          />
+          <input
+            style={SI}
+            placeholder="Item (ex: Poção de Cura)"
+            value={it.name}
+            onChange={e => upd(it.id, { name: e.target.value })}
+          />
+          <input
+            type="number"
+            min={0}
+            style={{ ...SI, textAlign: "center" }}
+            value={it.qty}
+            onChange={e => upd(it.id, { qty: Math.max(0, parseInt(e.target.value, 10) || 0) })}
+            title="Quantidade"
+          />
+          <button type="button" onClick={() => del(it.id)} style={{ background: "transparent", color: "#ef4444", border: "none", cursor: "pointer", fontSize: "18px", padding: "0 4px" }}>×</button>
+        </div>
+      ))}
+      {!items.length && <div style={{ textAlign: "center", color: "#374151", fontSize: "12px", padding: "8px" }}>Mochila vazia.</div>}
     </div>
   );
 }
@@ -56,15 +128,21 @@ interface CharEditorProps {
 }
 
 export default function CharEditor({ char, owner, onSave, onCancel }: CharEditorProps) {
+  const { showToast } = useToast();
   const [c, setC] = useState<Character>(() => ({
     ...fChar(owner),
     ...char,
     bonuses: { ...fBon(), ...(char?.bonuses || {}) },
     skills: char?.skills ?? [],
+    inventory: char?.inventory ?? [],
+    gold: char?.gold ?? 0,
+    conditions: char?.conditions ?? [],
+    avatarUrl: char?.avatarUrl ?? "",
   }));
-  // Mantém rascunhos de texto para campos numéricos para permitir apagar tudo sem sujar o estado tipado
   const [drafts, setDrafts] = useState<Record<string, string>>({});
   const [err, setErr] = useState("");
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
+  const avatarInputRef = useRef<HTMLInputElement | null>(null);
 
   const setField = <K extends keyof Character>(k: K, v: Character[K]) => setC(p => ({ ...p, [k]: v }));
 
@@ -73,6 +151,31 @@ export default function CharEditor({ char, owner, onSave, onCancel }: CharEditor
 
   const setAttrBonus = (k: AttrKey, val: number) =>
     setC(p => ({ ...p, bonuses: { ...p.bonuses, [k]: val } }));
+
+  const toggleCondition = (condId: string) => {
+    const list = c.conditions ?? [];
+    const next = list.includes(condId) ? list.filter(x => x !== condId) : [...list, condId];
+    setField("conditions", next);
+  };
+
+  const handleAvatarUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = "";
+    setUploadingAvatar(true);
+    try {
+      const ext = file.name.split(".").pop() || "png";
+      const filePath = `avatars/${c.id}_${Date.now()}.${ext}`;
+      const { error } = await supabase.storage.from("canvas_images").upload(filePath, file, { upsert: true });
+      if (error) throw error;
+      const { data } = supabase.storage.from("canvas_images").getPublicUrl(filePath);
+      setField("avatarUrl", data.publicUrl);
+      showToast("Avatar atualizado!", "success");
+    } catch {
+      showToast("Não foi possível enviar o avatar.", "error");
+    }
+    setUploadingAvatar(false);
+  };
 
   const clearDraft = (key: string) =>
     setDrafts(prev => {
@@ -85,25 +188,20 @@ export default function CharEditor({ char, owner, onSave, onCancel }: CharEditor
   const handleNumChange = (key: "nivel" | StatFieldKey, raw: string) => {
     setDrafts(prev => ({ ...prev, [key]: raw }));
     const parsed = parseInt(raw, 10);
-    if (!Number.isNaN(parsed)) {
-      setField(key, parsed);
-    }
+    if (!Number.isNaN(parsed)) setField(key, parsed);
   };
 
   const handleNumBlur = (key: "nivel" | StatFieldKey, minVal: number) => {
     const raw = drafts[key];
     clearDraft(key);
     const parsed = raw !== undefined ? parseInt(raw, 10) : c[key];
-    const safe = Number.isNaN(parsed) || parsed < minVal ? minVal : parsed;
-    setField(key, safe);
+    setField(key, Number.isNaN(parsed) || parsed < minVal ? minVal : parsed);
   };
 
   const handleAttrChange = (key: AttrKey, raw: string) => {
     setDrafts(prev => ({ ...prev, [`attr_${key}`]: raw }));
     const parsed = parseInt(raw, 10);
-    if (!Number.isNaN(parsed)) {
-      setAttrBonus(key, parsed);
-    }
+    if (!Number.isNaN(parsed)) setAttrBonus(key, parsed);
   };
 
   const handleAttrBlur = (key: AttrKey) => {
@@ -153,24 +251,62 @@ export default function CharEditor({ char, owner, onSave, onCancel }: CharEditor
       vigor: resolveInt("vigor", c.vigor, 0),
       vigorMax: resolveInt("vigorMax", c.vigorMax, 0),
       bonuses: sanitizedBonuses,
+      inventory: (c.inventory ?? []).filter(i => i.name.trim()),
+      gold: Math.max(0, c.gold ?? 0),
+      conditions: c.conditions ?? [],
+      avatarUrl: c.avatarUrl ?? "",
     });
   };
 
   const isMana = c.bonuses.resourceName === "Mana";
 
   return (
-    <div style={{ background: "#1f2937", borderRadius: "12px", padding: "16px", maxWidth: "540px", margin: "0 auto" }}>
-      <h3 style={{ color: "#f59e0b", margin: "0 0 12px", fontFamily: "Georgia" }}>{char?.id ? "✏️ Editar" : "⚔️ Novo"} Personagem</h3>
+    <div style={{ background: "#1f2937", borderRadius: "12px", padding: "16px", maxWidth: "560px", margin: "0 auto", border: "1px solid #334155" }}>
+      <h3 style={{ color: "#f59e0b", margin: "0 0 12px" }}>{char?.id ? "✏️ Editar" : "⚔️ Novo"} Personagem</h3>
       {err && (
         <div style={{ color: "#f87171", fontSize: "13px", padding: "8px 10px", background: "#1c0a0a", borderRadius: "6px", marginBottom: "10px" }}>
           ⚠️ {err}
         </div>
       )}
-      <div style={{ display: "grid", gap: "10px" }}>
-        <div>
-          <label style={{ color: "#9ca3af", fontSize: "11px", fontWeight: "bold" }}>NOME</label>
-          <input style={I} value={c.name} onChange={e => { setField("name", e.target.value); if (err) setErr(""); }} placeholder="Nome do personagem" />
+
+      <div style={{ display: "grid", gap: "12px" }}>
+        {/* Avatar + Nome */}
+        <div style={{ display: "flex", gap: "12px", alignItems: "center" }}>
+          <div
+            onClick={() => avatarInputRef.current?.click()}
+            title="Clique para escolher foto/avatar do personagem"
+            style={{
+              width: "64px",
+              height: "64px",
+              borderRadius: "12px",
+              background: "#111827",
+              border: "2px dashed #475569",
+              overflow: "hidden",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              cursor: "pointer",
+              flexShrink: 0,
+              position: "relative",
+            }}
+          >
+            {c.avatarUrl ? (
+              <img src={c.avatarUrl} alt="Avatar" style={{ width: "100%", height: "100%", objectFit: "cover" }} />
+            ) : (
+              <span style={{ fontSize: "24px" }}>{uploadingAvatar ? "⏳" : "🧙"}</span>
+            )}
+          </div>
+          <input ref={avatarInputRef} type="file" accept="image/*" style={{ display: "none" }} onChange={e => void handleAvatarUpload(e)} />
+
+          <div style={{ flex: 1 }}>
+            <label style={{ color: "#9ca3af", fontSize: "11px", fontWeight: "bold" }}>NOME</label>
+            <input style={I} value={c.name} onChange={e => { setField("name", e.target.value); if (err) setErr(""); }} placeholder="Nome do personagem" />
+            <div style={{ fontSize: "11px", color: "#64748b", marginTop: "3px" }}>
+              Clique no retrato ao lado para subir o avatar (também vira token no mapa!)
+            </div>
+          </div>
         </div>
+
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 70px", gap: "8px" }}>
           {([["classe", "CLASSE", "Guerreiro"], ["raca", "RAÇA", "Humano"]] as const).map(([k, l, p]) => (
             <div key={k}>
@@ -191,11 +327,12 @@ export default function CharEditor({ char, owner, onSave, onCancel }: CharEditor
             />
           </div>
         </div>
+
         <div>
           <div style={{ display: "flex", gap: "10px", alignItems: "center", marginBottom: "8px" }}>
             <label style={{ color: "#9ca3af", fontSize: "11px", fontWeight: "bold" }}>ENERGIA:</label>
-            <button type="button" onClick={() => setResourceName("Vigor")} style={{ flex: 1, background: isMana ? "#111827" : "#f59e0b", color: isMana ? "#64748b" : "#111", border: isMana ? "1px solid #334155" : "none", borderRadius: "6px", padding: "6px", fontWeight: "bold", cursor: "pointer", fontSize: "12px", transition: ".2s" }}>⚡ Vigor</button>
-            <button type="button" onClick={() => setResourceName("Mana")} style={{ flex: 1, background: isMana ? "#3b82f6" : "#111827", color: isMana ? "#fff" : "#64748b", border: !isMana ? "1px solid #334155" : "none", borderRadius: "6px", padding: "6px", fontWeight: "bold", cursor: "pointer", fontSize: "12px", transition: ".2s" }}>💧 Mana</button>
+            <button type="button" onClick={() => setResourceName("Vigor")} style={{ flex: 1, background: isMana ? "#111827" : "#f59e0b", color: isMana ? "#64748b" : "#111", border: isMana ? "1px solid #334155" : "none", borderRadius: "6px", padding: "6px", fontWeight: "bold", cursor: "pointer", fontSize: "12px" }}>⚡ Vigor</button>
+            <button type="button" onClick={() => setResourceName("Mana")} style={{ flex: 1, background: isMana ? "#3b82f6" : "#111827", color: isMana ? "#fff" : "#64748b", border: !isMana ? "1px solid #334155" : "none", borderRadius: "6px", padding: "6px", fontWeight: "bold", cursor: "pointer", fontSize: "12px" }}>💧 Mana</button>
           </div>
 
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr 1fr", gap: "8px" }}>
@@ -220,6 +357,36 @@ export default function CharEditor({ char, owner, onSave, onCancel }: CharEditor
           </div>
         </div>
 
+        {/* Condições */}
+        <div>
+          <label style={{ color: "#f59e0b", fontSize: "12px", fontWeight: "bold", display: "block", marginBottom: "6px" }}>🩸 Condições / Status</label>
+          <div style={{ display: "flex", flexWrap: "wrap", gap: "5px" }}>
+            {CONDITIONS.map(cond => {
+              const active = (c.conditions ?? []).includes(cond.id);
+              return (
+                <button
+                  key={cond.id}
+                  type="button"
+                  onClick={() => toggleCondition(cond.id)}
+                  style={{
+                    background: active ? `${cond.color}25` : "#111827",
+                    color: active ? cond.color : "#94a3b8",
+                    border: `1px solid ${active ? cond.color : "#334155"}`,
+                    borderRadius: "16px",
+                    padding: "4px 9px",
+                    fontSize: "11px",
+                    fontWeight: active ? "bold" : "normal",
+                    cursor: "pointer",
+                  }}
+                >
+                  {cond.icon} {cond.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Atributos */}
         <div>
           <label style={{ color: "#f59e0b", fontSize: "13px", fontWeight: "bold", display: "block", marginBottom: "6px" }}>🎯 Bônus de Atributos</label>
           <div style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: "6px" }}>
@@ -229,31 +396,10 @@ export default function CharEditor({ char, owner, onSave, onCancel }: CharEditor
               return (
                 <div key={a.key} style={{ background: "#111827", borderRadius: "8px", padding: "6px 4px", textAlign: "center", display: "flex", flexDirection: "column", alignItems: "center", gap: "4px" }}>
                   <div style={{ color: "#f59e0b", fontSize: "11px", fontWeight: "bold" }}>{a.short}</div>
-
                   <div style={{ display: "flex", alignItems: "center", background: "#1f2937", borderRadius: "6px", border: "1px solid #374151", overflow: "hidden", width: "100%", justifyContent: "space-between" }}>
-                    <button
-                      type="button"
-                      onClick={() => { clearDraft(draftKey); setAttrBonus(a.key, currentVal - 1); }}
-                      style={{ background: "transparent", color: "#9ca3af", border: "none", cursor: "pointer", fontWeight: "bold", padding: "4px 8px", fontSize: "16px", userSelect: "none" }}
-                    >
-                      −
-                    </button>
-
-                    <input
-                      type="number"
-                      style={{ ...I, background: "transparent", border: "none", textAlign: "center", padding: "4px 0", width: "32px", margin: 0, fontSize: "13px", fontWeight: "bold" }}
-                      value={drafts[draftKey] ?? String(currentVal)}
-                      onChange={e => handleAttrChange(a.key, e.target.value)}
-                      onBlur={() => handleAttrBlur(a.key)}
-                    />
-
-                    <button
-                      type="button"
-                      onClick={() => { clearDraft(draftKey); setAttrBonus(a.key, currentVal + 1); }}
-                      style={{ background: "transparent", color: "#9ca3af", border: "none", cursor: "pointer", fontWeight: "bold", padding: "4px 8px", fontSize: "16px", userSelect: "none" }}
-                    >
-                      +
-                    </button>
+                    <button type="button" onClick={() => { clearDraft(draftKey); setAttrBonus(a.key, currentVal - 1); }} style={{ background: "transparent", color: "#9ca3af", border: "none", cursor: "pointer", fontWeight: "bold", padding: "4px 8px", fontSize: "16px" }}>−</button>
+                    <input type="number" style={{ ...I, background: "transparent", border: "none", textAlign: "center", padding: "4px 0", width: "32px", margin: 0, fontSize: "13px", fontWeight: "bold" }} value={drafts[draftKey] ?? String(currentVal)} onChange={e => handleAttrChange(a.key, e.target.value)} onBlur={() => handleAttrBlur(a.key)} />
+                    <button type="button" onClick={() => { clearDraft(draftKey); setAttrBonus(a.key, currentVal + 1); }} style={{ background: "transparent", color: "#9ca3af", border: "none", cursor: "pointer", fontWeight: "bold", padding: "4px 8px", fontSize: "16px" }}>+</button>
                   </div>
                 </div>
               );
@@ -262,10 +408,19 @@ export default function CharEditor({ char, owner, onSave, onCancel }: CharEditor
         </div>
 
         <SkillEditor skills={c.skills} onChange={sk => setField("skills", sk)} />
+
+        <InventoryEditor
+          items={c.inventory ?? []}
+          gold={c.gold ?? 0}
+          onChangeItems={inv => setField("inventory", inv)}
+          onChangeGold={g => setField("gold", g)}
+        />
+
         <div>
           <label style={{ color: "#9ca3af", fontSize: "11px", fontWeight: "bold" }}>ANOTAÇÕES</label>
-          <textarea style={{ ...I, minHeight: "56px", resize: "vertical" }} value={c.notes} onChange={e => setField("notes", e.target.value)} placeholder="Inventário, história..." />
+          <textarea style={{ ...I, minHeight: "56px", resize: "vertical" }} value={c.notes} onChange={e => setField("notes", e.target.value)} placeholder="História, aliados, segredos..." />
         </div>
+
         <div style={{ display: "flex", gap: "8px" }}>
           <button type="button" onClick={handleSave} style={{ flex: 1, background: "#f59e0b", color: "#111", border: "none", borderRadius: "8px", padding: "10px", fontWeight: "bold", cursor: "pointer", fontSize: "15px" }}>💾 Salvar</button>
           <button type="button" onClick={onCancel} style={{ flex: 1, background: "#374151", color: "#e5e7eb", border: "none", borderRadius: "8px", padding: "10px", cursor: "pointer" }}>Cancelar</button>
