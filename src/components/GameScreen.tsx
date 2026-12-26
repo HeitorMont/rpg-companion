@@ -39,6 +39,10 @@ const DEFAULT_SCENE: SceneState = {
   showBanner: false,
 };
 
+// Mira SVG de alto contraste (branca com contorno preto + ponto dourado) para nunca sumir em fundo escuro no Windows
+const HIGH_CONTRAST_CROSSHAIR_CURSOR =
+  `url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='24' height='24' viewBox='0 0 24 24'%3E%3Cpath d='M12 2v7M12 15v7M2 12h7M15 12h7' stroke='%23000000' stroke-width='4' stroke-linecap='round'/%3E%3Cpath d='M12 2v7M12 15v7M2 12h7M15 12h7' stroke='%23ffffff' stroke-width='2' stroke-linecap='round'/%3E%3Ccircle cx='12' cy='12' r='1.8' fill='%23f59e0b' stroke='%23000000' stroke-width='1'/%3E%3C/svg%3E") 12 12, default`;
+
 /* ── Admin Telemetry & QA Overlay (apenas isAdmin) ──────────────────────────── */
 interface AdminCanvasOverlayProps {
   showTelemetry: boolean;
@@ -142,7 +146,7 @@ const CanvasToolbar = memo(function CanvasToolbar({
   onTriggerFileUpload,
   onRequestClear,
 }: CanvasToolbarProps) {
-  const [openPop, setOpenPop] = useState<"size" | "fog" | "token" | "library" | null>(null);
+  const [openPop, setOpenPop] = useState<"fog" | "token" | "library" | null>(null);
   const popRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -319,26 +323,59 @@ const CanvasToolbar = memo(function CanvasToolbar({
         </div>
       )}
 
-      {/* Popover de tamanho do traço */}
-      {isMestre && openPop === "size" && (
-        <div style={{ position: "absolute", bottom: "74px", left: "50%", transform: "translateX(-50%)", background: "#1e293b", border: "1px solid #334155", borderRadius: "12px", padding: "10px 14px", display: "flex", alignItems: "center", gap: "10px", zIndex: 30, boxShadow: "0 4px 20px rgba(0,0,0,.6)", minWidth: "180px" }}>
-          <span style={{ fontSize: "10px", color: "#94a3b8", fontWeight: "bold" }}>TRAÇO</span>
-          <input type="range" min="2" max="30" value={cv.brush} onChange={e => cv.setBrush(+e.target.value)} style={{ flex: 1, cursor: "pointer" }} />
-          <span style={{ fontSize: "11px", color: "#f8fafc", minWidth: "18px", textAlign: "center" }}>{cv.brush}</span>
+      {/* Slider automático de espessura ao selecionar Caneta ou Borracha */}
+      {isMestre && !hasSelection && !openPop && (cv.tool === "pen" || cv.tool === "eraser") && (
+        <div style={{ position: "absolute", bottom: "70px", left: "50%", transform: "translateX(-50%)", background: "rgba(30, 41, 59, 0.96)", border: "1px solid #334155", borderRadius: "12px", padding: "7px 13px", display: "flex", alignItems: "center", gap: "10px", zIndex: 25, boxShadow: "0 4px 20px rgba(0,0,0,.55)", minWidth: "215px", backdropFilter: "blur(8px)" }}>
+          <span style={{ fontSize: "10px", color: cv.tool === "pen" ? "#f59e0b" : "#cbd5e1", fontWeight: "bold", letterSpacing: "0.4px", whiteSpace: "nowrap" }}>
+            {cv.tool === "pen" ? "✏️ CANETA" : "⬜ BORRACHA"}
+          </span>
+          <input
+            type="range"
+            min="2"
+            max="30"
+            value={cv.tool === "pen" ? cv.brush : cv.eraserSize}
+            onChange={e => (cv.tool === "pen" ? cv.setBrush(+e.target.value) : cv.setEraserSize(+e.target.value))}
+            style={{ flex: 1, cursor: "pointer", accentColor: cv.tool === "pen" ? cv.color : "#94a3b8" }}
+          />
+          <div style={{ width: "22px", height: "22px", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+            <div
+              style={{
+                width: `${Math.max(4, Math.min(20, (cv.tool === "pen" ? cv.brush : cv.eraserSize) * 0.65))}px`,
+                height: `${Math.max(4, Math.min(20, (cv.tool === "pen" ? cv.brush : cv.eraserSize) * 0.65))}px`,
+                borderRadius: "50%",
+                background: cv.tool === "pen" ? cv.color : "#e2e8f0",
+                border: cv.tool === "eraser" ? "1.5px solid #64748b" : "1px solid rgba(255,255,255,0.25)",
+              }}
+            />
+          </div>
+          <span style={{ fontSize: "11px", color: "#f8fafc", fontWeight: "bold", minWidth: "20px", textAlign: "right" }}>
+            {cv.tool === "pen" ? cv.brush : cv.eraserSize}
+          </span>
         </div>
       )}
 
       {/* Toolbar Principal */}
       <div style={{ position: "absolute", bottom: "14px", left: "50%", transform: "translateX(-50%)", background: "rgba(30, 41, 59, 0.96)", border: "1px solid #334155", borderRadius: "16px", padding: "6px 8px", display: "flex", alignItems: "center", gap: "3px", zIndex: 20, boxShadow: "0 6px 28px rgba(0,0,0,.6)", maxWidth: "calc(100% - 20px)", overflowX: "auto", backdropFilter: "blur(8px)" }}>
         {tools.map(t => (
-          <button
-            key={t.id}
-            title={t.label}
-            onClick={() => { cv.setTool(t.id); if (t.id !== "select") cv.setSelImg([]); setOpenPop(null); }}
-            style={{ width: "36px", height: "36px", borderRadius: "10px", border: "none", background: cv.tool === t.id ? "#f59e0b" : "transparent", color: cv.tool === t.id ? "#111" : "#94a3b8", cursor: "pointer", fontSize: "15px", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}
-          >
-            {t.icon}
-          </button>
+          <div key={t.id} style={{ display: "flex", alignItems: "center", gap: "3px", flexShrink: 0 }}>
+            <button
+              title={t.label}
+              onClick={() => { cv.setTool(t.id); if (t.id !== "select") cv.setSelImg([]); setOpenPop(null); }}
+              style={{ width: "36px", height: "36px", borderRadius: "10px", border: "none", background: cv.tool === t.id ? "#f59e0b" : "transparent", color: cv.tool === t.id ? "#111" : "#94a3b8", cursor: "pointer", fontSize: "15px", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}
+            >
+              {t.icon}
+            </button>
+            {isMestre && t.id === "eraser" && (
+              <button
+                title="Desfazer último traço (Ctrl+Z)"
+                onClick={cv.undoLastStroke}
+                disabled={!cv.canUndo}
+                style={{ width: "36px", height: "36px", borderRadius: "10px", border: "none", background: "transparent", color: cv.canUndo ? "#cbd5e1" : "#334155", cursor: cv.canUndo ? "pointer" : "not-allowed", fontSize: "15px", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}
+              >
+                ↩️
+              </button>
+            )}
+          </div>
         ))}
 
         <div style={{ width: "1px", height: "24px", background: "#334155", margin: "0 2px", flexShrink: 0 }} />
@@ -361,13 +398,6 @@ const CanvasToolbar = memo(function CanvasToolbar({
               <input type="color" value={cv.color} onChange={e => { cv.setColor(e.target.value); cv.setTool("pen"); }} style={{ position: "absolute", opacity: 0, width: "100%", height: "100%", cursor: "pointer", top: 0, left: 0 }} />
             </div>
 
-            {(cv.tool === "pen" || cv.tool === "eraser") && (
-              <button title="Tamanho do Traço" onClick={() => setOpenPop(openPop === "size" ? null : "size")} style={{ width: "36px", height: "36px", borderRadius: "10px", border: "none", background: openPop === "size" ? "#374151" : "transparent", color: "#94a3b8", cursor: "pointer", fontSize: "15px", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
-                📏
-              </button>
-            )}
-
-            <button title="Desfazer último traço (Ctrl+Z)" onClick={cv.undoLastStroke} disabled={!cv.canUndo} style={{ width: "36px", height: "36px", borderRadius: "10px", border: "none", background: "transparent", color: cv.canUndo ? "#cbd5e1" : "#334155", cursor: cv.canUndo ? "pointer" : "not-allowed", fontSize: "15px", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>↩️</button>
             <button title="Alternar Grade Tática" onClick={() => cv.setShowGrid(!cv.showGrid)} style={{ width: "36px", height: "36px", borderRadius: "10px", border: "none", background: cv.showGrid ? "#3b82f6" : "transparent", color: cv.showGrid ? "#fff" : "#94a3b8", cursor: "pointer", fontSize: "15px", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>▦</button>
             <button title="Imã da Grade (Snap)" onClick={() => cv.setSnapToGrid(!cv.snapToGrid)} style={{ width: "36px", height: "36px", borderRadius: "10px", border: "none", background: cv.snapToGrid ? "#22c55e" : "transparent", color: cv.snapToGrid ? "#111" : "#94a3b8", cursor: "pointer", fontSize: "15px", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>🧲</button>
             <button title={cv.mapLocked ? "Mapa de Fundo Travado" : "Travar Mapa de Fundo"} onClick={() => cv.setMapLocked(!cv.mapLocked)} style={{ width: "36px", height: "36px", borderRadius: "10px", border: "none", background: cv.mapLocked ? "#f59e0b" : "transparent", color: cv.mapLocked ? "#111" : "#94a3b8", cursor: "pointer", fontSize: "15px", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{cv.mapLocked ? "🔒" : "🔓"}</button>
@@ -601,6 +631,7 @@ export default function GameScreen({
   const fgRef = useRef<HTMLCanvasElement | null>(null);
   const contRef = useRef<HTMLDivElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
+  const cursorRingRef = useRef<HTMLDivElement | null>(null);
 
   const cv = useCanvas(lobby.id, isMestre, isEsp, showNpcHp, user.username, isCanvasVisible, { bgRef, drawRef, fgRef, contRef }, showToast);
   const { setColor } = cv;
@@ -848,7 +879,43 @@ export default function GameScreen({
   );
 
   const canvasCursor =
-    cv.tool === "pan" ? "grab" : cv.tool === "select" ? "default" : "crosshair";
+    cv.tool === "pan"
+      ? "grab"
+      : cv.tool === "select"
+        ? "default"
+        : HIGH_CONTRAST_CROSSHAIR_CURSOR;
+
+  const isBrushTool =
+    isMestre && (cv.tool === "pen" || cv.tool === "eraser" || cv.tool === "fog_reveal" || cv.tool === "fog_hide");
+
+  const brushRingDiameter =
+    cv.tool === "pen"
+      ? Math.max(6, cv.brush * cv.zoom)
+      : cv.tool === "eraser"
+        ? Math.max(10, cv.eraserSize * 3 * cv.zoom)
+        : Math.max(16, cv.fogBrush * 2 * cv.zoom);
+
+  const handleCanvasMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (cursorRingRef.current && contRef.current) {
+      if (isBrushTool) {
+        const rect = contRef.current.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        cursorRingRef.current.style.opacity = "1";
+        cursorRingRef.current.style.transform = `translate3d(${x}px, ${y}px, 0) translate(-50%, -50%)`;
+      } else {
+        cursorRingRef.current.style.opacity = "0";
+      }
+    }
+    cv.onMove(e);
+  };
+
+  const handleCanvasMouseLeave = (e: React.MouseEvent<HTMLDivElement>) => {
+    if (cursorRingRef.current) {
+      cursorRingRef.current.style.opacity = "0";
+    }
+    cv.onUp(e);
+  };
 
   if (showCE) return (
     <div style={{ background: "#0f172a", minHeight: "100vh", padding: "20px" }}>
@@ -944,9 +1011,9 @@ export default function GameScreen({
               ref={contRef}
               style={{ flex: 1, overflow: "hidden", background: "#0b0f19", position: "relative", touchAction: "none", cursor: canvasCursor }}
               onMouseDown={cv.onDown}
-              onMouseMove={cv.onMove}
+              onMouseMove={handleCanvasMouseMove}
               onMouseUp={cv.onUp}
-              onMouseLeave={cv.onUp}
+              onMouseLeave={handleCanvasMouseLeave}
               onTouchStart={cv.onDown}
               onTouchMove={cv.onMove}
               onTouchEnd={cv.onUp}
@@ -954,6 +1021,30 @@ export default function GameScreen({
               <canvas ref={bgRef} style={{ position: "absolute", top: 0, left: 0, width: "100%", height: "100%", pointerEvents: "none" }} />
               <canvas ref={drawRef} style={{ position: "absolute", top: 0, left: 0, width: "100%", height: "100%", pointerEvents: "none" }} />
               <canvas ref={fgRef} style={{ position: "absolute", top: 0, left: 0, width: "100%", height: "100%", pointerEvents: "none" }} />
+              {isBrushTool && (
+                <div
+                  ref={cursorRingRef}
+                  style={{
+                    position: "absolute",
+                    top: 0,
+                    left: 0,
+                    width: `${brushRingDiameter}px`,
+                    height: `${brushRingDiameter}px`,
+                    borderRadius: "50%",
+                    border: cv.tool === "pen"
+                      ? `2px solid ${cv.color}`
+                      : cv.tool === "eraser"
+                        ? "2px dashed #f8fafc"
+                        : "2px dashed #c084fc",
+                    boxShadow: "0 0 0 1px rgba(0,0,0,0.85), inset 0 0 0 1px rgba(0,0,0,0.5)",
+                    background: cv.tool === "eraser" ? "rgba(248, 250, 252, 0.08)" : "transparent",
+                    pointerEvents: "none",
+                    opacity: 0,
+                    zIndex: 15,
+                    willChange: "transform",
+                  }}
+                />
+              )}
             </div>
           </div>
         )}

@@ -77,6 +77,7 @@ export function useCanvas(
   const [tool, setTool] = useState<CanvasTool>(isMestre ? "pen" : "pan");
   const [color, setColor] = useState("#ef4444");
   const [brush, setBrush] = useState(5);
+  const [eraserSize, setEraserSize] = useState(12);
   const [fogBrush, setFogBrush] = useState(110);
   const [linhas, setLinhas] = useState<Linha[]>([]);
   const [images, setImages] = useState<ImageObj[]>([]);
@@ -933,8 +934,9 @@ export function useCanvas(
     drawing.current = true;
     const cx = Math.max(0, Math.min(p.x, MUNDO_W));
     const cy = Math.max(0, Math.min(p.y, MUNDO_H));
-    linhaAtual.current = { tool: toolRef.current, color, brush, points: [{ x: cx, y: cy }] };
-  }, [brush, color, dispararPing, isEsp, isMestre, obterPosicaoMundo, renderizarTelaCompleta, username]);
+    const activeSize = toolRef.current === "eraser" ? eraserSize : brush;
+    linhaAtual.current = { tool: toolRef.current, color, brush: activeSize, points: [{ x: cx, y: cy }] };
+  }, [brush, color, dispararPing, eraserSize, isEsp, isMestre, obterPosicaoMundo, renderizarTelaCompleta, username]);
 
   const onMove = useCallback((e: CanvasPointerEvent) => {
     if (isTouchEvent(e) && e.touches.length === 2) {
@@ -1227,6 +1229,8 @@ export function useCanvas(
     setColor,
     brush,
     setBrush,
+    eraserSize,
+    setEraserSize,
     fogBrush,
     setFogBrush,
     linhas,
