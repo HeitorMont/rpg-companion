@@ -739,4 +739,80 @@ create policy "lobby_scene_write_gm_only"
     or exists (select 1 from public.members m where m.lobby_id = lobby_scene.lobby_id and m.user_id = (select auth.uid()) and m.role = 'mestre')
   );
 
+-- 15. V4: Hub Inicial (sistema/descrição nas mesas, avatar no perfil e edição de mesa para admin)
+alter table public.lobbies
+  add column if not exists system_name text not null default 'Sistema Próprio',
+  add column if not exists description text not null default '';
+
+alter table public.profiles
+  add column if not exists avatar_url text not null default '';
+
+grant update (username, avatar_url) on public.profiles to authenticated;
+
+drop policy if exists "lobbies_update_admin" on public.lobbies;
+create policy "lobbies_update_admin"
+  on public.lobbies for update
+  to authenticated
+  using ((select private.is_admin()))
+  with check ((select private.is_admin()));
+
+create or replace function public.criar_lobby_seguro(
+  p_id text,
+  p_name text,
+  p_is_public boolean,
+  p_password text default '',
+  p_system_name text default 'Sistema Próprio',
+  p_description text default ''
+)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_username text;
+begin
+  if v_uid is null then
+    raise exception 'Usuário não autenticado';
+  end if;
+
+  select username into v_username
+  from public.profiles
+  where id = v_uid;
+
+  if v_username is null then
+    raise exception 'Perfil não encontrado';
+  end if;
+
+  if length(trim(coalesce(p_name, ''))) < 2 or length(trim(p_name)) > 40 then
+    raise exception 'Nome do lobby inválido';
+  end if;
+
+  insert into public.lobbies (id, name, owner_id, owner_user_id, is_public, created_at, system_name, description)
+  values (
+    p_id,
+    trim(p_name),
+    v_username,
+    v_uid,
+    p_is_public,
+    (extract(epoch from now()) * 1000)::bigint,
+    coalesce(nullif(trim(p_system_name), ''), 'Sistema Próprio'),
+    left(trim(coalesce(p_description, '')), 180)
+  );
+
+  if not p_is_public then
+    if trim(coalesce(p_password, '')) = '' then
+      raise exception 'Salas privadas exigem senha';
+    end if;
+
+    insert into private.lobby_secrets (lobby_id, pw_hash)
+    values (p_id, extensions.crypt(p_password, extensions.gen_salt('bf')));
+  end if;
+end;
+$$;
+
+revoke all on function public.criar_lobby_seguro(text, text, boolean, text, text, text) from public, anon;
+grant execute on function public.criar_lobby_seguro(text, text, boolean, text, text, text) to authenticated;
+
 commit;

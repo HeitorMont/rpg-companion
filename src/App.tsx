@@ -87,7 +87,7 @@ export default function App() {
         const authUser = authData.user;
         const { data: profile } = await supabase
           .from("profiles")
-          .select("username, is_admin")
+          .select("username, is_admin, avatar_url")
           .eq("id", authUser.id)
           .maybeSingle();
 
@@ -99,7 +99,12 @@ export default function App() {
           await supabase.from("profiles").upsert({ id: authUser.id, username });
         }
 
-        setUser({ id: authUser.id, username, isAdmin: Boolean(profile?.is_admin) });
+        setUser({
+          id: authUser.id,
+          username,
+          isAdmin: Boolean(profile?.is_admin),
+          avatarUrl: (profile?.avatar_url as string | undefined) || "",
+        });
         await loadChars(authUser.id);
         if (!active) return;
 
@@ -109,7 +114,7 @@ export default function App() {
           window.history.replaceState({}, "", window.location.pathname);
           const { data: invData } = await supabase
             .from("lobbies")
-            .select("id, name, owner_id, owner_user_id, is_public, created_at")
+            .select("id, name, owner_id, owner_user_id, is_public, created_at, system_name, description")
             .eq("id", inviteLobbyId)
             .maybeSingle();
           if (active && invData) {
@@ -122,6 +127,8 @@ export default function App() {
                 ownerUserId: row.owner_user_id,
                 isPublic: row.is_public,
                 createdAt: row.created_at,
+                systemName: row.system_name || "Sistema Próprio",
+                description: row.description || "",
               });
               setScreen("role");
               return;
@@ -138,7 +145,7 @@ export default function App() {
             if (cs.lobbyId && cs.username === username) {
               const { data: lobData } = await supabase
                 .from("lobbies")
-                .select("id, name, owner_id, owner_user_id, is_public, created_at")
+                .select("id, name, owner_id, owner_user_id, is_public, created_at, system_name, description")
                 .eq("id", cs.lobbyId)
                 .maybeSingle();
 
@@ -151,6 +158,8 @@ export default function App() {
                   ownerUserId: row.owner_user_id,
                   isPublic: row.is_public,
                   createdAt: row.created_at,
+                  systemName: row.system_name || "Sistema Próprio",
+                  description: row.description || "",
                 });
                 setMember(cs);
                 setScreen("game");
@@ -310,7 +319,19 @@ export default function App() {
 
   if (screen === "lobbies" && user) return (
     <Suspense fallback={<LoadingFallback />}>
-      <LobbyBrowser user={user} chars={chars} onEnterLobby={l => { setLobby(l); setScreen("role"); }} onLogout={logout} onSaveChar={saveChar} onDeleteChar={deleteChar} />
+      <LobbyBrowser
+        user={user}
+        chars={chars}
+        onEnterLobby={l => {
+          try { localStorage.setItem("rpg_last_lobby", l.id); } catch { /* ignore */ }
+          setLobby(l);
+          setScreen("role");
+        }}
+        onLogout={logout}
+        onSaveChar={saveChar}
+        onDeleteChar={deleteChar}
+        onUpdateUser={setUser}
+      />
     </Suspense>
   );
 

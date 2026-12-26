@@ -79,10 +79,10 @@ export default function LoginScreen({ onLogin }: LoginScreenProps) {
         return;
       }
 
-      // Busca o nome de usuário e papel admin no perfil (ou garante fallback)
+      // Busca o nome de usuário, avatar e papel admin no perfil (ou garante fallback)
       const { data: profile } = await supabase
         .from("profiles")
-        .select("username, is_admin")
+        .select("username, is_admin, avatar_url")
         .eq("id", data.user.id)
         .maybeSingle();
 
@@ -92,7 +92,12 @@ export default function LoginScreen({ onLogin }: LoginScreenProps) {
       }
 
       clearAttempts(username);
-      onLogin({ id: data.user.id, username: resolvedUsername, isAdmin: Boolean(profile?.is_admin) });
+      onLogin({
+        id: data.user.id,
+        username: resolvedUsername,
+        isAdmin: Boolean(profile?.is_admin),
+        avatarUrl: (profile?.avatar_url as string | undefined) || "",
+      });
     } catch {
       setErr("Erro de conexão com o servidor.");
     }

@@ -102,3 +102,38 @@ input:focus, select:focus, textarea:focus {
   70% { transform: scale(1.1); box-shadow: 0 0 0 5px rgba(239, 68, 68, 0); }
   100% { transform: scale(0.9); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
 }
+
+/* Hub Inicial responsivo (CSS puro, sem delay de resize) */
+.hub-metrics-bar {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+  align-items: stretch;
+}
+.hub-metrics-bar .hub-join-code {
+  grid-column: 1 / -1;
+}
+.hub-two-col {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 18px;
+  align-items: start;
+}
+
+@media (min-width: 800px) {
+  .hub-metrics-bar {
+    grid-template-columns: repeat(3, 118px) 1fr;
+  }
+  .hub-metrics-bar .hub-join-code {
+    grid-column: auto;
+  }
+  .hub-two-col {
+    grid-template-columns: minmax(0, 1fr) 295px;
+  }
+}
+
+@media (min-width: 1080px) {
+  .hub-two-col {
+    grid-template-columns: minmax(0, 1fr) 330px;
+  }
+}

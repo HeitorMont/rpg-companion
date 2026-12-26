@@ -26,6 +26,7 @@ export interface User {
   id: string;
   username: string;
   isAdmin: boolean;
+  avatarUrl?: string;
 }
 
 export interface AdminFeatureFlags {
@@ -91,6 +92,8 @@ export interface Lobby {
   ownerUserId: string;
   isPublic: boolean;
   createdAt: number;
+  systemName?: string;
+  description?: string;
 }
 
 export interface Member {
@@ -263,6 +266,8 @@ export interface LobbyRow {
   owner_user_id: string;
   is_public: boolean;
   created_at: number;
+  system_name?: string | null;
+  description?: string | null;
 }
 
 export interface MemberRow {
