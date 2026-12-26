@@ -1,11 +1,14 @@
-import React from 'react'
-import ReactDOM from 'react-dom/client'
-import App from './App'
-import './index.css'
-import './storage'
+import React from "react";
+import ReactDOM from "react-dom/client";
+import App from "./App";
+import { ToastProvider } from "./components/ToastContext";
+import "./index.css";
+import "./storage";
 
-ReactDOM.createRoot(document.getElementById('root')!).render(
+ReactDOM.createRoot(document.getElementById("root")!).render(
   <React.StrictMode>
-    <App />
+    <ToastProvider>
+      <App />
+    </ToastProvider>
   </React.StrictMode>,
-)
+);

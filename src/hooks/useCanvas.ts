@@ -2,12 +2,21 @@
 import { useState, useRef, useEffect, useCallback, useLayoutEffect } from "react";
 import type { ChangeEvent, MouseEvent as ReactMouseEvent, RefObject, TouchEvent as ReactTouchEvent } from "react";
 import type { RealtimeChannel } from "@supabase/supabase-js";
-import type { CanvasTool, ImageObj, Linha, PingObj, SelectionBox } from "../types";
+import type {
+  CanvasTool,
+  FogStroke,
+  ImageObj,
+  Linha,
+  PingObj,
+  RulerMeasurement,
+  SelectionBox,
+} from "../types";
 import { supabase } from "../lib/supabase";
 import {
   MUNDO_W,
   MUNDO_H,
   TEMPO_PING,
+  GRID_SIZE,
   clampCamera,
   getPinchCenter,
   getPinchDistance,
@@ -17,6 +26,7 @@ import {
 
 const mkId = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
 const EMPTY_IDS: string[] = [];
+const SNAP_STEP = GRID_SIZE / 2; // 50px (meia grade para alinhamento natural)
 
 export type CanvasPointerEvent = ReactMouseEvent<HTMLDivElement> | ReactTouchEvent<HTMLDivElement>;
 
@@ -31,32 +41,49 @@ interface CanvasFastPayload {
   images?: ImageObj[];
   drawings?: Linha[];
   showGrid?: boolean;
+  fogEnabled?: boolean;
+  fogReveals?: FogStroke[];
+  mapLocked?: boolean;
 }
 
 const isTouchEvent = (e: CanvasPointerEvent): e is ReactTouchEvent<HTMLDivElement> => "touches" in e;
+const PLAYER_TOOLS: ReadonlyArray<CanvasTool> = ["pan", "ping", "ruler"];
 
-export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs: CanvasDomRefs) {
+export function useCanvas(
+  lobbyId: string,
+  isMestre: boolean,
+  isCanvasVisible: boolean,
+  refs: CanvasDomRefs,
+  onNotify?: (msg: string, variant?: "info" | "success" | "warning" | "error") => void,
+) {
   const { bgRef, drawRef, fgRef, contRef } = refs;
 
   const [tool, setTool] = useState<CanvasTool>(isMestre ? "pen" : "pan");
   const [color, setColor] = useState("#ef4444");
   const [brush, setBrush] = useState(5);
+  const [fogBrush, setFogBrush] = useState(110);
   const [linhas, setLinhas] = useState<Linha[]>([]);
   const [images, setImages] = useState<ImageObj[]>([]);
   const [selImg, setSelImg] = useState<string[]>([]);
   const [selBox, setSelBox] = useState<SelectionBox | null>(null);
   const [showGrid, setShowGrid] = useState(false);
+  const [snapToGrid, setSnapToGrid] = useState(false);
+  const [mapLocked, setMapLocked] = useState(false);
+  const [fogEnabled, setFogEnabled] = useState(false);
+  const [fogReveals, setFogReveals] = useState<FogStroke[]>([]);
+  const [ruler, setRuler] = useState<RulerMeasurement | null>(null);
   const [pings, setPings] = useState<PingObj[]>([]);
 
   const [zoom, setZoom] = useState(1);
   const [panX, setPanX] = useState(0);
   const [panY, setPanY] = useState(0);
 
-  // Deriva ferramenta/seleção efetiva para jogadores sem chamar setState dentro de useEffect
-  const activeTool: CanvasTool = !isMestre && tool !== "pan" && tool !== "ping" ? "pan" : tool;
+  const activeTool: CanvasTool = !isMestre && !PLAYER_TOOLS.includes(tool) ? "pan" : tool;
   const activeSelImg = isMestre ? selImg : EMPTY_IDS;
 
   const drawing = useRef(false);
+  const fogging = useRef(false);
+  const measuring = useRef(false);
   const panning = useRef(false);
   const movingTokens = useRef(false);
   const hydratedRef = useRef(false);
@@ -81,7 +108,14 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
   const toolRef = useRef<CanvasTool>(activeTool);
   const selBoxRef = useRef<SelectionBox | null>(null);
   const showGridRef = useRef(false);
+  const snapToGridRef = useRef(false);
+  const mapLockedRef = useRef(false);
+  const fogEnabledRef = useRef(false);
+  const fogRevealsRef = useRef<FogStroke[]>([]);
+  const fogBrushRef = useRef(110);
+  const rulerRef = useRef<RulerMeasurement | null>(null);
   const imageCache = useRef<Map<string, HTMLImageElement>>(new Map());
+  const fogBufferRef = useRef<HTMLCanvasElement | null>(null);
 
   const lastTouchDistance = useRef<number | null>(null);
   const lastTouchCenter = useRef<{ x: number; y: number } | null>(null);
@@ -91,10 +125,18 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
   const startTokenPos = useRef<Record<string, { x: number; y: number }>>({});
   const selStartMundo = useRef<{ x: number; y: number } | null>(null);
   const linhaAtual = useRef<Linha | null>(null);
+  const fogAtual = useRef<FogStroke | null>(null);
 
   const broadcastRef = useRef<RealtimeChannel | null>(null);
   const lastBroadcast = useRef(0);
-  const lastSentState = useRef<{ images: ImageObj[]; linhas: Linha[]; showGrid: boolean } | null>(null);
+  const lastSentState = useRef<{
+    images: ImageObj[];
+    linhas: Linha[];
+    showGrid: boolean;
+    fogEnabled: boolean;
+    fogReveals: FogStroke[];
+    mapLocked: boolean;
+  } | null>(null);
 
   useLayoutEffect(() => { zoomRef.current = zoom; }, [zoom]);
   useLayoutEffect(() => { panXRef.current = panX; }, [panX]);
@@ -105,6 +147,12 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
   useLayoutEffect(() => { toolRef.current = activeTool; }, [activeTool]);
   useLayoutEffect(() => { selBoxRef.current = selBox; }, [selBox]);
   useLayoutEffect(() => { showGridRef.current = showGrid; }, [showGrid]);
+  useLayoutEffect(() => { snapToGridRef.current = snapToGrid; }, [snapToGrid]);
+  useLayoutEffect(() => { mapLockedRef.current = mapLocked; }, [mapLocked]);
+  useLayoutEffect(() => { fogEnabledRef.current = fogEnabled; }, [fogEnabled]);
+  useLayoutEffect(() => { fogRevealsRef.current = fogReveals; }, [fogReveals]);
+  useLayoutEffect(() => { fogBrushRef.current = fogBrush; }, [fogBrush]);
+  useLayoutEffect(() => { rulerRef.current = ruler; }, [ruler]);
   useLayoutEffect(() => { pingsRef.current = pings; }, [pings]);
 
   // Limpa cache de imagens removidas
@@ -117,7 +165,6 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
     }
   }, [images]);
 
-  // Helper de trava de câmera
   const travarCamera = useCallback((alvoX: number, alvoY: number, zoomAtual: number) => {
     const cv = bgRef.current;
     const telaW = cv ? cv.width : window.innerWidth;
@@ -125,12 +172,16 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
     return clampCamera(alvoX, alvoY, zoomAtual, telaW, telaH);
   }, [bgRef]);
 
-  // Renderização completa delegada para função pura
   const renderizarTelaCompleta = useCallback(() => {
     const bg = bgRef.current;
     const draw = drawRef.current;
     const fg = fgRef.current;
     if (!bg || !draw || !fg) return;
+
+    if (!fogBufferRef.current) {
+      fogBufferRef.current = document.createElement("canvas");
+    }
+    const fogBuffer = fogBufferRef.current;
 
     const redraw = () => {
       const b = bgRef.current;
@@ -141,6 +192,7 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
         bg: b,
         draw: d,
         fg: f,
+        fogBuffer,
         zoom: zoomRef.current,
         panX: panXRef.current,
         panY: panYRef.current,
@@ -149,6 +201,10 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
         linhaAtual: linhaAtual.current,
         isDrawing: drawing.current,
         showGrid: showGridRef.current,
+        fogEnabled: fogEnabledRef.current,
+        fogReveals: fogRevealsRef.current,
+        fogCurrent: fogAtual.current,
+        ruler: rulerRef.current,
         pings: pingsRef.current,
         isMestre,
         tool: toolRef.current,
@@ -164,7 +220,21 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
 
   useEffect(() => {
     renderizarTelaCompleta();
-  }, [linhas, images, zoom, panX, panY, selBox, showGrid, activeSelImg, activeTool, renderizarTelaCompleta]);
+  }, [
+    linhas,
+    images,
+    zoom,
+    panX,
+    panY,
+    selBox,
+    showGrid,
+    fogEnabled,
+    fogReveals,
+    ruler,
+    activeSelImg,
+    activeTool,
+    renderizarTelaCompleta,
+  ]);
 
   // Loop de animação dos pings
   useEffect(() => {
@@ -193,7 +263,7 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
       try {
         const { data } = await supabase
           .from("canvas_state")
-          .select("images, drawings, show_grid")
+          .select("images, drawings, show_grid, fog_enabled, fog_reveals, map_locked")
           .eq("lobby_id", lobbyId)
           .maybeSingle();
 
@@ -202,10 +272,23 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
           const loadedImages = (data.images as ImageObj[] | null) ?? [];
           const loadedLinhas = (data.drawings as Linha[] | null) ?? [];
           const loadedGrid = Boolean(data.show_grid);
+          const loadedFogEnabled = Boolean(data.fog_enabled);
+          const loadedFogReveals = (data.fog_reveals as FogStroke[] | null) ?? [];
+          const loadedMapLocked = Boolean(data.map_locked);
           setImages(loadedImages);
           setLinhas(loadedLinhas);
           setShowGrid(loadedGrid);
-          lastSentState.current = { images: loadedImages, linhas: loadedLinhas, showGrid: loadedGrid };
+          setFogEnabled(loadedFogEnabled);
+          setFogReveals(loadedFogReveals);
+          setMapLocked(loadedMapLocked);
+          lastSentState.current = {
+            images: loadedImages,
+            linhas: loadedLinhas,
+            showGrid: loadedGrid,
+            fogEnabled: loadedFogEnabled,
+            fogReveals: loadedFogReveals,
+            mapLocked: loadedMapLocked,
+          };
         }
       } catch (err) {
         console.warn("Erro ao carregar estado do canvas:", err);
@@ -217,7 +300,7 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
     return () => { active = false; };
   }, [isMestre, lobbyId]);
 
-  // Motor de sincronização em tempo real do Mestre (envia apenas o que mudou no broadcast)
+  // Motor de sincronização em tempo real do Mestre
   useEffect(() => {
     if (!isMestre || !hydratedRef.current) return;
 
@@ -229,6 +312,9 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
         if (!prev || prev.images !== images) payload.images = images;
         if (!prev || prev.linhas !== linhas) payload.drawings = linhas;
         if (!prev || prev.showGrid !== showGrid) payload.showGrid = showGrid;
+        if (!prev || prev.fogEnabled !== fogEnabled) payload.fogEnabled = fogEnabled;
+        if (!prev || prev.fogReveals !== fogReveals) payload.fogReveals = fogReveals;
+        if (!prev || prev.mapLocked !== mapLocked) payload.mapLocked = mapLocked;
 
         if (Object.keys(payload).length > 0) {
           void broadcastRef.current.send({
@@ -236,7 +322,7 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
             event: "canvas_fast",
             payload,
           });
-          lastSentState.current = { images, linhas, showGrid };
+          lastSentState.current = { images, linhas, showGrid, fogEnabled, fogReveals, mapLocked };
         }
       }
       lastBroadcast.current = Date.now();
@@ -257,36 +343,42 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
             images,
             drawings: linhas,
             show_grid: showGrid,
+            fog_enabled: fogEnabled,
+            fog_reveals: fogReveals,
+            map_locked: mapLocked,
             ts: Date.now(),
           });
         if (error) console.error("Erro ao salvar no Supabase:", error);
       } catch (e) {
         console.error("Falha na sincronia do Canvas:", e);
       }
-    }, 2000);
+    }, 1800);
 
     return () => {
       if (tFast) clearTimeout(tFast);
       clearTimeout(tSlow);
     };
-  }, [images, linhas, showGrid, isMestre, lobbyId]);
+  }, [images, linhas, showGrid, fogEnabled, fogReveals, mapLocked, isMestre, lobbyId]);
 
-  // Canal de sincronia ao vivo (jogadores recebem atualizações + pings de todos)
+  // Canal de sincronia ao vivo (jogadores recebem atualizações + pings)
   useEffect(() => {
     let active = true;
 
-    if (!isMestre && tab === "tela") {
+    if (!isMestre && isCanvasVisible) {
       (async () => {
         try {
           const { data } = await supabase
             .from("canvas_state")
-            .select("images, drawings, show_grid")
+            .select("images, drawings, show_grid, fog_enabled, fog_reveals, map_locked")
             .eq("lobby_id", lobbyId)
             .maybeSingle();
           if (!active || !data) return;
           if (data.images) setImages(data.images as ImageObj[]);
           if (data.drawings) setLinhas(data.drawings as Linha[]);
           if (data.show_grid !== undefined) setShowGrid(Boolean(data.show_grid));
+          if (data.fog_enabled !== undefined) setFogEnabled(Boolean(data.fog_enabled));
+          if (data.fog_reveals) setFogReveals(data.fog_reveals as FogStroke[]);
+          if (data.map_locked !== undefined) setMapLocked(Boolean(data.map_locked));
         } catch (err) {
           console.warn("Erro ao carregar canvas para jogador:", err);
         }
@@ -302,6 +394,9 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
         if (payload.images !== undefined) setImages(payload.images);
         if (payload.drawings !== undefined) setLinhas(payload.drawings);
         if (payload.showGrid !== undefined) setShowGrid(payload.showGrid);
+        if (payload.fogEnabled !== undefined) setFogEnabled(payload.fogEnabled);
+        if (payload.fogReveals !== undefined) setFogReveals(payload.fogReveals);
+        if (payload.mapLocked !== undefined) setMapLocked(payload.mapLocked);
       });
     }
 
@@ -325,12 +420,12 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
       }
       void supabase.removeChannel(canal);
     };
-  }, [isMestre, tab, lobbyId]);
+  }, [isMestre, isCanvasVisible, lobbyId]);
 
   // ResizeObserver
   useEffect(() => {
     const container = contRef.current;
-    if ((tab !== "mestre" && tab !== "tela") || !container) return;
+    if (!isCanvasVisible || !container) return;
     const ro = new ResizeObserver(entries => {
       for (const e of entries) {
         const w = Math.round(e.contentRect.width);
@@ -344,12 +439,12 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
     });
     ro.observe(container);
     return () => ro.disconnect();
-  }, [tab, bgRef, drawRef, fgRef, contRef, renderizarTelaCompleta]);
+  }, [isCanvasVisible, bgRef, drawRef, fgRef, contRef, renderizarTelaCompleta]);
 
   // Zoom via scroll do mouse
   useEffect(() => {
     const el = contRef.current;
-    if (!el || (tab !== "mestre" && tab !== "tela")) return;
+    if (!el || !isCanvasVisible) return;
     const handleWheel = (e: WheelEvent) => {
       e.preventDefault();
       const rect = el.getBoundingClientRect();
@@ -368,7 +463,7 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
     };
     el.addEventListener("wheel", handleWheel, { passive: false });
     return () => el.removeEventListener("wheel", handleWheel);
-  }, [tab, contRef, travarCamera]);
+  }, [isCanvasVisible, contRef, travarCamera]);
 
   // Storage helpers
   const deleteImagesFromStorage = useCallback(async (imagesToDelete: ImageObj[]) => {
@@ -395,8 +490,22 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
     setSelImg([]);
   }, [deleteImagesFromStorage]);
 
+  const updateSelectedImages = useCallback((patch: Partial<ImageObj>) => {
+    const selectedIds = selImgRef.current;
+    if (selectedIds.length === 0) return;
+    setImages(prev => prev.map(img => (selectedIds.includes(img.id) ? { ...img, ...patch } : img)));
+  }, []);
+
   const undoLastStroke = useCallback(() => {
-    setLinhas(prev => (prev.length > 0 ? prev.slice(0, -1) : prev));
+    if (toolRef.current === "fog_reveal" || toolRef.current === "fog_hide") {
+      setFogReveals(prev => (prev.length > 0 ? prev.slice(0, -1) : prev));
+    } else {
+      setLinhas(prev => (prev.length > 0 ? prev.slice(0, -1) : prev));
+    }
+  }, []);
+
+  const resetFog = useCallback(() => {
+    setFogReveals([]);
   }, []);
 
   const resetCamera = useCallback(() => {
@@ -410,6 +519,8 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
     setImages([]);
     setSelImg([]);
     setLinhas([]);
+    setFogReveals([]);
+    setFogEnabled(false);
     linhasRef.current = [];
     imageCache.current.clear();
 
@@ -417,9 +528,23 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
       void broadcastRef.current.send({
         type: "broadcast",
         event: "canvas_fast",
-        payload: { images: [], drawings: [], showGrid: showGridRef.current },
+        payload: {
+          images: [],
+          drawings: [],
+          showGrid: showGridRef.current,
+          fogEnabled: false,
+          fogReveals: [],
+          mapLocked: mapLockedRef.current,
+        },
       });
-      lastSentState.current = { images: [], linhas: [], showGrid: showGridRef.current };
+      lastSentState.current = {
+        images: [],
+        linhas: [],
+        showGrid: showGridRef.current,
+        fogEnabled: false,
+        fogReveals: [],
+        mapLocked: mapLockedRef.current,
+      };
     }
 
     try {
@@ -428,16 +553,21 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
         drawings: [],
         images: [],
         show_grid: showGridRef.current,
+        fog_enabled: false,
+        fog_reveals: [],
+        map_locked: mapLockedRef.current,
         ts: Date.now(),
       });
+      onNotify?.("Canvas limpo com sucesso.", "success");
     } catch (err) {
       console.error("Erro ao limpar canvas no servidor:", err);
+      onNotify?.("Erro ao limpar canvas no servidor.", "error");
     }
-  }, [deleteImagesFromStorage, lobbyId]);
+  }, [deleteImagesFromStorage, lobbyId, onNotify]);
 
-  // Atalhos de teclado do Mestre (Ctrl+Z desfaz traço, Delete/Backspace apaga tokens selecionados)
+  // Atalhos de teclado do Mestre (Ctrl+Z, Delete/Backspace)
   useEffect(() => {
-    if (!isMestre || tab !== "mestre") return;
+    if (!isMestre || !isCanvasVisible) return;
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
@@ -453,12 +583,14 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
     };
     window.addEventListener("keydown", handleKeyDown);
     return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [isMestre, tab, undoLastStroke, deleteSelectedImages]);
+  }, [isMestre, isCanvasVisible, undoLastStroke, deleteSelectedImages]);
 
   // Colar imagem com Ctrl+V (Mestre)
   useEffect(() => {
-    if (!isMestre || tab !== "mestre") return;
+    if (!isMestre || !isCanvasVisible) return;
     const handlePaste = async (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA")) return;
       const items = e.clipboardData?.items;
       if (!items) return;
       for (let i = 0; i < items.length; i++) {
@@ -470,8 +602,9 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
           const img = new Image();
 
           img.onload = async () => {
-            const w = Math.min(img.width, 300);
-            const h = Math.min(img.height, 300);
+            const scale = Math.min(1, 300 / Math.max(img.width, img.height, 1));
+            const w = Math.round(img.width * scale);
+            const h = Math.round(img.height * scale);
             const x = 100;
             const y = 100;
             const id = mkId();
@@ -483,8 +616,10 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
 
               const { data } = supabase.storage.from("canvas_images").getPublicUrl(filePath);
               setImages(prev => [...prev, { id, x, y, w, h, dataUrl: data.publicUrl, layer: "token" }]);
+              onNotify?.("Imagem colada no mapa!", "success");
             } catch (err) {
               console.error("Falha ao colar e enviar imagem:", err);
+              onNotify?.("Não foi possível enviar a imagem colada.", "error");
             } finally {
               URL.revokeObjectURL(tempUrl);
             }
@@ -496,7 +631,7 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
     };
     window.addEventListener("paste", handlePaste);
     return () => window.removeEventListener("paste", handlePaste);
-  }, [isMestre, tab, lobbyId]);
+  }, [isMestre, isCanvasVisible, lobbyId, onNotify]);
 
   const dispararPing = useCallback((px: number, py: number, cor: string) => {
     const newPing: PingObj = { id: mkId(), x: px, y: py, color: cor, ts: Date.now() };
@@ -549,6 +684,15 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
       return;
     }
 
+    if (toolRef.current === "ruler") {
+      e.preventDefault();
+      measuring.current = true;
+      const cx = Math.max(0, Math.min(p.x, MUNDO_W));
+      const cy = Math.max(0, Math.min(p.y, MUNDO_H));
+      setRuler({ start: { x: cx, y: cy }, end: { x: cx, y: cy } });
+      return;
+    }
+
     const isMiddleMouse = !isTouchEvent(e) && e.button === 1;
     if (toolRef.current === "pan" || isMiddleMouse) {
       e.preventDefault();
@@ -558,8 +702,27 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
     }
     if (!isMestre) return;
 
+    if (toolRef.current === "fog_reveal" || toolRef.current === "fog_hide") {
+      e.preventDefault();
+      fogging.current = true;
+      const cx = Math.max(0, Math.min(p.x, MUNDO_W));
+      const cy = Math.max(0, Math.min(p.y, MUNDO_H));
+      fogAtual.current = {
+        id: mkId(),
+        mode: toolRef.current === "fog_reveal" ? "reveal" : "hide",
+        radius: fogBrushRef.current,
+        points: [{ x: cx, y: cy }],
+      };
+      renderizarTelaCompleta();
+      return;
+    }
+
     if (toolRef.current === "select") {
-      for (const img of [...imagesRef.current].reverse()) {
+      const selectableImages = mapLockedRef.current
+        ? imagesRef.current.filter(img => img.layer !== "map")
+        : imagesRef.current;
+
+      for (const img of [...selectableImages].reverse()) {
         if (selImgRef.current.includes(img.id) && isOverResizeHandle(p.x, p.y, img, zoomRef.current)) {
           resizingImg.current = {
             id: img.id,
@@ -572,7 +735,7 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
         }
       }
 
-      const tokenClicado = [...imagesRef.current].reverse().find(
+      const tokenClicado = [...selectableImages].reverse().find(
         img => p.x >= img.x && p.x <= img.x + img.w && p.y >= img.y && p.y <= img.y + img.h,
       );
       if (tokenClicado) {
@@ -597,7 +760,7 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
     const cx = Math.max(0, Math.min(p.x, MUNDO_W));
     const cy = Math.max(0, Math.min(p.y, MUNDO_H));
     linhaAtual.current = { tool: toolRef.current, color, brush, points: [{ x: cx, y: cy }] };
-  }, [brush, color, dispararPing, isMestre, obterPosicaoMundo]);
+  }, [brush, color, dispararPing, isMestre, obterPosicaoMundo, renderizarTelaCompleta]);
 
   const onMove = useCallback((e: CanvasPointerEvent) => {
     if (isTouchEvent(e) && e.touches.length === 2) {
@@ -631,6 +794,13 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
 
     const p = obterPosicaoMundo(e);
 
+    if (measuring.current && rulerRef.current) {
+      const cx = Math.max(0, Math.min(p.x, MUNDO_W));
+      const cy = Math.max(0, Math.min(p.y, MUNDO_H));
+      setRuler({ start: rulerRef.current.start, end: { x: cx, y: cy } });
+      return;
+    }
+
     if (panning.current && startPan.current) {
       const nx = p.screenX - startPan.current.x;
       const ny = p.screenY - startPan.current.y;
@@ -641,15 +811,35 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
     }
     if (!isMestre) return;
 
+    if (fogging.current && fogAtual.current) {
+      e.preventDefault();
+      const cx = Math.max(0, Math.min(p.x, MUNDO_W));
+      const cy = Math.max(0, Math.min(p.y, MUNDO_H));
+      const pts = fogAtual.current.points;
+      const prev = pts[pts.length - 1];
+      if (Math.hypot(cx - prev.x, cy - prev.y) < 10) return;
+      fogAtual.current.points.push({ x: cx, y: cy });
+      renderizarTelaCompleta();
+      return;
+    }
+
     if (toolRef.current === "select") {
       if (resizingImg.current) {
         const { id, startMouseX, startMouseY, startW, startH } = resizingImg.current;
         const dx = p.x - startMouseX;
         const dy = p.y - startMouseY;
+        const freeStretch = !isTouchEvent(e) && e.shiftKey;
+        const aspect = startH > 0 ? startW / startH : 1;
+
         setImages(prev => prev.map(img => {
           if (img.id !== id) return img;
-          const newW = Math.max(20, Math.min(startW + dx, MUNDO_W - img.x));
-          const newH = Math.max(20, Math.min(startH + dy, MUNDO_H - img.y));
+          let newW = Math.max(24, Math.min(startW + dx, MUNDO_W - img.x));
+          const newH = freeStretch
+            ? Math.max(24, Math.min(startH + dy, MUNDO_H - img.y))
+            : Math.max(24, Math.min(newW / aspect, MUNDO_H - img.y));
+          if (!freeStretch) {
+            newW = Math.min(newH * aspect, MUNDO_W - img.x);
+          }
           return { ...img, w: Math.round(newW), h: Math.round(newH) };
         }));
         return;
@@ -658,10 +848,16 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
       if (movingTokens.current && lastP.current) {
         const dx = p.x - lastP.current.x;
         const dy = p.y - lastP.current.y;
+        const snap = snapToGridRef.current;
+
         setImages(prev => prev.map(img => {
           if (selImgRef.current.includes(img.id) && startTokenPos.current[img.id]) {
             let nx = Math.round(startTokenPos.current[img.id].x + dx);
             let ny = Math.round(startTokenPos.current[img.id].y + dy);
+            if (snap) {
+              nx = Math.round(nx / SNAP_STEP) * SNAP_STEP;
+              ny = Math.round(ny / SNAP_STEP) * SNAP_STEP;
+            }
             nx = Math.max(0, Math.min(nx, MUNDO_W - img.w));
             ny = Math.max(0, Math.min(ny, MUNDO_H - img.h));
             return { ...img, x: nx, y: ny };
@@ -717,12 +913,17 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
         ctx.restore();
       }
     }
-  }, [bgRef, drawRef, isMestre, obterPosicaoMundo, travarCamera]);
+  }, [bgRef, drawRef, isMestre, obterPosicaoMundo, renderizarTelaCompleta, travarCamera]);
 
   const onUp = useCallback((e: CanvasPointerEvent) => {
     if (isTouchEvent(e) && e.touches.length < 2) {
       lastTouchDistance.current = null;
       lastTouchCenter.current = null;
+    }
+
+    if (measuring.current) {
+      measuring.current = false;
+      setRuler(null);
     }
 
     if (resizingImg.current) {
@@ -732,9 +933,19 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
     panning.current = false;
     movingTokens.current = false;
 
+    if (fogging.current && fogAtual.current) {
+      const finished = fogAtual.current;
+      fogAtual.current = null;
+      fogging.current = false;
+      setFogReveals(prev => [...prev, finished]);
+    }
+
     const currentSelBox = selBoxRef.current;
     if (toolRef.current === "select" && currentSelBox) {
-      const capturados = imagesRef.current
+      const pool = mapLockedRef.current
+        ? imagesRef.current.filter(img => img.layer !== "map")
+        : imagesRef.current;
+      const capturados = pool
         .filter(img =>
           img.x < currentSelBox.x + currentSelBox.w &&
           img.x + img.w > currentSelBox.x &&
@@ -754,7 +965,7 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
     drawing.current = false;
   }, []);
 
-  // Upload direto para o Supabase Storage ao carregar via botão
+  // Upload direto para o Supabase Storage (mantendo proporção)
   const loadImg = useCallback(async (e: ChangeEvent<HTMLInputElement>) => {
     const f = e.target.files?.[0];
     if (!f) return;
@@ -764,8 +975,9 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
     const el = new Image();
 
     el.onload = async () => {
-      const w = Math.min(el.width, 500);
-      const h = Math.min(el.height, 500);
+      const scale = Math.min(1, 500 / Math.max(el.width, el.height, 1));
+      const w = Math.round(el.width * scale);
+      const h = Math.round(el.height * scale);
       const x = Math.round((MUNDO_W - w) / 2);
       const y = Math.round((MUNDO_H - h) / 2);
       const id = mkId();
@@ -781,15 +993,16 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
         setImages(p => [...p, { id, dataUrl: data.publicUrl, x, y, w, h, layer: "token" }]);
         setTool("select");
         setSelImg([id]);
+        onNotify?.("Imagem enviada para a mesa!", "success");
       } catch (err) {
         console.error("Falha ao subir a imagem para o Supabase Storage:", err);
-        alert("A magia falhou! A imagem não pôde ser enviada para a mesa.");
+        onNotify?.("A magia falhou! Não foi possível enviar a imagem.", "error");
       } finally {
         URL.revokeObjectURL(tempUrl);
       }
     };
     el.src = tempUrl;
-  }, [lobbyId]);
+  }, [lobbyId, onNotify]);
 
   return {
     tool: activeTool,
@@ -798,6 +1011,8 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
     setColor,
     brush,
     setBrush,
+    fogBrush,
+    setFogBrush,
     linhas,
     setLinhas,
     images,
@@ -817,9 +1032,18 @@ export function useCanvas(lobbyId: string, isMestre: boolean, tab: string, refs:
     resetCamera,
     showGrid,
     setShowGrid,
+    snapToGrid,
+    setSnapToGrid,
+    mapLocked,
+    setMapLocked,
+    fogEnabled,
+    setFogEnabled,
+    fogReveals,
+    resetFog,
     deleteSelectedImages,
+    updateSelectedImages,
     undoLastStroke,
-    canUndo: linhas.length > 0,
+    canUndo: activeTool === "fog_reveal" || activeTool === "fog_hide" ? fogReveals.length > 0 : linhas.length > 0,
     pingsCount: pings.length,
     simulatePing,
   };

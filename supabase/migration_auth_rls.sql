@@ -509,4 +509,139 @@ create policy "canvas_admin_all"
   using ((select private.is_admin()))
   with check ((select private.is_admin()));
 
+-- 13. V2: Log de rolagens persistente, Rastreador de Combate, Névoa de Guerra e Visão do Grupo
+create table if not exists public.roll_logs (
+  id bigint primary key,
+  lobby_id text not null references public.lobbies(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  char_name text not null,
+  dice text not null,
+  res jsonb not null default '[]'::jsonb,
+  attr text not null default '',
+  skill_name text not null default '',
+  total integer not null,
+  bpd integer not null default 0,
+  fb integer not null default 0,
+  is_crit boolean not null default false,
+  is_crit_fail boolean not null default false,
+  is_secret boolean not null default false,
+  adv_mode text not null default 'normal',
+  created_at bigint not null
+);
+
+create index if not exists idx_roll_logs_lobby_created
+  on public.roll_logs(lobby_id, created_at desc);
+
+alter table public.roll_logs enable row level security;
+
+drop policy if exists "roll_logs_select_visible" on public.roll_logs;
+create policy "roll_logs_select_visible"
+  on public.roll_logs for select
+  to authenticated
+  using (
+    not is_secret
+    or user_id = (select auth.uid())
+    or (select private.is_admin())
+    or exists (
+      select 1 from public.members m
+      where m.lobby_id = roll_logs.lobby_id
+        and m.user_id = (select auth.uid())
+        and m.role = 'mestre'
+    )
+  );
+
+drop policy if exists "roll_logs_insert_own" on public.roll_logs;
+create policy "roll_logs_insert_own"
+  on public.roll_logs for insert
+  to authenticated
+  with check ((select auth.uid()) = user_id);
+
+drop policy if exists "roll_logs_delete_gm_or_admin" on public.roll_logs;
+create policy "roll_logs_delete_gm_or_admin"
+  on public.roll_logs for delete
+  to authenticated
+  using (
+    (select private.is_admin())
+    or exists (
+      select 1 from public.lobbies l
+      where l.id = lobby_id and l.owner_user_id = (select auth.uid())
+    )
+    or exists (
+      select 1 from public.members m
+      where m.lobby_id = roll_logs.lobby_id
+        and m.user_id = (select auth.uid())
+        and m.role = 'mestre'
+    )
+  );
+
+create table if not exists public.combat_state (
+  lobby_id text primary key references public.lobbies(id) on delete cascade,
+  entries jsonb not null default '[]'::jsonb,
+  turn_index integer not null default 0,
+  round integer not null default 1,
+  active boolean not null default false,
+  ts bigint not null default 0
+);
+
+alter table public.combat_state enable row level security;
+
+drop policy if exists "combat_select_authenticated" on public.combat_state;
+create policy "combat_select_authenticated"
+  on public.combat_state for select
+  to authenticated
+  using (true);
+
+drop policy if exists "combat_write_gm_or_admin" on public.combat_state;
+create policy "combat_write_gm_or_admin"
+  on public.combat_state for all
+  to authenticated
+  using (
+    (select private.is_admin())
+    or exists (
+      select 1 from public.lobbies l
+      where l.id = lobby_id and l.owner_user_id = (select auth.uid())
+    )
+    or exists (
+      select 1 from public.members m
+      where m.lobby_id = combat_state.lobby_id
+        and m.user_id = (select auth.uid())
+        and m.role = 'mestre'
+    )
+  )
+  with check (
+    (select private.is_admin())
+    or exists (
+      select 1 from public.lobbies l
+      where l.id = lobby_id and l.owner_user_id = (select auth.uid())
+    )
+    or exists (
+      select 1 from public.members m
+      where m.lobby_id = combat_state.lobby_id
+        and m.user_id = (select auth.uid())
+        and m.role = 'mestre'
+    )
+  );
+
+alter table public.canvas_state
+  add column if not exists fog_enabled boolean not null default false,
+  add column if not exists fog_reveals jsonb not null default '[]'::jsonb,
+  add column if not exists map_locked boolean not null default false;
+
+drop policy if exists "characters_select_gm_in_lobby" on public.characters;
+create policy "characters_select_gm_in_lobby"
+  on public.characters for select
+  to authenticated
+  using (
+    (select private.is_admin())
+    or exists (
+      select 1
+      from public.members m_player
+      join public.members m_gm
+        on m_gm.lobby_id = m_player.lobby_id
+      where m_player.char_id = characters.id
+        and m_gm.user_id = (select auth.uid())
+        and m_gm.role = 'mestre'
+    )
+  );
+
 commit;

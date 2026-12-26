@@ -2,6 +2,7 @@
 import { useState, memo } from "react";
 import type { Character, Member, User } from "../types";
 import { ATTRS, bc, calcBarPct, getAttrBonus, getHpBarColor, getResourceMeta } from "../utils/constants";
+import { useToast } from "../hooks/useToast";
 
 interface CharacterListProps {
   chars: Character[];
@@ -13,6 +14,7 @@ interface CharacterListProps {
 }
 
 const CharacterList = memo(function CharacterList({ chars, member, user, isMestre, onDeleteChar, onEditChar }: CharacterListProps) {
+  const { showToast } = useToast();
   const [delC, setDelC] = useState<string | null>(null);
 
   return (
@@ -33,8 +35,8 @@ const CharacterList = memo(function CharacterList({ chars, member, user, isMestr
                 <span style={{ color: "#f87171", flex: 1 }}>Deletar <strong>{c.name}</strong>?</span>
                 <button
                   onClick={async () => {
-                    try { await onDeleteChar(c.id); setDelC(null); }
-                    catch (err) { console.error("Falha ao deletar:", err); alert("Não foi possível deletar. Tente novamente."); }
+                    try { await onDeleteChar(c.id); setDelC(null); showToast("Personagem removido.", "info"); }
+                    catch (err) { console.error("Falha ao deletar:", err); showToast("Não foi possível deletar. Tente novamente.", "error"); }
                   }}
                   style={{ background: "#ef4444", color: "#fff", border: "none", borderRadius: "6px", padding: "6px 12px", cursor: "pointer", fontWeight: "bold" }}
                 >Sim</button>

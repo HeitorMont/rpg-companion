@@ -1,29 +1,65 @@
 // src/components/DiceRoller.tsx
 import { useState, useEffect, useRef, memo } from "react";
-import type { AttrKey, Character, RollBroadcast, RollRecord } from "../types";
+import type { AdvMode, AttrKey, Character, RollBroadcast, RollRecord, Skill } from "../types";
 import { DICE, ATTRS, TC, TI, bc, calcBarPct, getAttrBonus, getHpBarColor, getResourceMeta } from "../utils/constants";
+import { parseDiceFormula, parseResourceCost, rollParsedFormula } from "../utils/diceFormula";
+import { useToast } from "../hooks/useToast";
 
-export const SkillPanel = memo(function SkillPanel({ char }: { char: Character | null | undefined }) {
+interface SkillPanelProps {
+  char: Character | null | undefined;
+  onUseSkill?: (skill: Skill) => void;
+}
+
+export const SkillPanel = memo(function SkillPanel({ char, onUseSkill }: SkillPanelProps) {
   const [exp, setExp] = useState<string | null>(null);
-  if (!char?.skills?.length) return <div style={{ textAlign: "center", color: "#374151", padding: "32px" }}><div style={{ fontSize: "40px", marginBottom: "8px" }}>⚡</div>Nenhuma habilidade.</div>;
+  if (!char?.skills?.length) {
+    return (
+      <div style={{ textAlign: "center", color: "#374151", padding: "24px" }}>
+        <div style={{ fontSize: "34px", marginBottom: "6px" }}>⚡</div>
+        Nenhuma habilidade.
+      </div>
+    );
+  }
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-      {char.skills.map(s => (
-        <div key={s.id} onClick={() => setExp(exp === s.id ? null : s.id)} style={{ background: "#1e293b", border: `1px solid ${exp === s.id ? (TC[s.type] || "#f59e0b") : "#334155"}`, borderRadius: "10px", padding: "12px", cursor: "pointer" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
-            <span style={{ fontSize: "18px" }}>{TI[s.type] || "⚡"}</span>
-            <span style={{ fontWeight: "bold", flex: 1 }}>{s.name}</span>
-            <span style={{ background: "#0f172a", borderRadius: "10px", padding: "2px 8px", fontSize: "11px", color: TC[s.type] || "#f59e0b", fontWeight: "bold" }}>{(s.type || "").toUpperCase()}</span>
-            <span style={{ color: "#64748b", fontSize: "12px" }}>{exp === s.id ? "▲" : "▼"}</span>
+      {char.skills.map(s => {
+        const hasFormula = Boolean(parseDiceFormula(s.damage || ""));
+        const numericCost = parseResourceCost(s.cost || "");
+        const canTrigger = Boolean(onUseSkill && (hasFormula || numericCost));
+
+        return (
+          <div key={s.id} style={{ background: "#1e293b", border: `1px solid ${exp === s.id ? (TC[s.type] || "#f59e0b") : "#334155"}`, borderRadius: "10px", padding: "10px 12px" }}>
+            <div onClick={() => setExp(exp === s.id ? null : s.id)} style={{ display: "flex", alignItems: "center", gap: "8px", cursor: "pointer" }}>
+              <span style={{ fontSize: "16px" }}>{TI[s.type] || "⚡"}</span>
+              <span style={{ fontWeight: "bold", flex: 1, fontSize: "13px" }}>{s.name || "Sem nome"}</span>
+              <span style={{ background: "#0f172a", borderRadius: "10px", padding: "2px 7px", fontSize: "10px", color: TC[s.type] || "#f59e0b", fontWeight: "bold" }}>{(s.type || "").toUpperCase()}</span>
+              <span style={{ color: "#64748b", fontSize: "11px" }}>{exp === s.id ? "▲" : "▼"}</span>
+            </div>
+            {(s.damage || s.cost || s.cooldown || canTrigger) && (
+              <div style={{ display: "flex", gap: "8px", marginTop: "6px", flexWrap: "wrap", alignItems: "center" }}>
+                {s.damage && <span style={{ fontSize: "12px", color: "#ef4444" }}>⚔️ {s.damage}</span>}
+                {s.cost && <span style={{ fontSize: "12px", color: "#3b82f6" }}>💧 {s.cost}</span>}
+                {s.cooldown && <span style={{ fontSize: "12px", color: "#94a3b8" }}>⏱️ {s.cooldown}</span>}
+                {canTrigger && onUseSkill && (
+                  <button
+                    type="button"
+                    onClick={() => onUseSkill(s)}
+                    style={{ marginLeft: "auto", background: "rgba(245,158,11,0.16)", color: "#fbbf24", border: "1px solid rgba(245,158,11,0.45)", borderRadius: "6px", padding: "3px 9px", fontSize: "11px", fontWeight: "bold", cursor: "pointer" }}
+                  >
+                    🎲 {hasFormula ? "Rolar" : "Usar"}
+                  </button>
+                )}
+              </div>
+            )}
+            {exp === s.id && s.description && (
+              <div style={{ marginTop: "8px", padding: "8px 10px", background: "#0f172a", borderRadius: "8px", fontSize: "12px", color: "#94a3b8", lineHeight: "1.6", borderLeft: `3px solid ${TC[s.type] || "#f59e0b"}`, whiteSpace: "pre-line" }}>
+                {s.description}
+              </div>
+            )}
           </div>
-          {(s.damage || s.cost || s.cooldown) && <div style={{ display: "flex", gap: "10px", marginTop: "6px", flexWrap: "wrap" }}>
-            {s.damage && <span style={{ fontSize: "12px", color: "#ef4444" }}>⚔️ {s.damage}</span>}
-            {s.cost && <span style={{ fontSize: "12px", color: "#3b82f6" }}>💧 {s.cost}</span>}
-            {s.cooldown && <span style={{ fontSize: "12px", color: "#94a3b8" }}>⏱️ {s.cooldown}</span>}
-          </div>}
-          {exp === s.id && s.description && <div style={{ marginTop: "10px", padding: "10px", background: "#0f172a", borderRadius: "8px", fontSize: "13px", color: "#94a3b8", lineHeight: "1.7", borderLeft: `3px solid ${TC[s.type] || "#f59e0b"}`, whiteSpace: "pre-line" }}>{s.description}</div>}
-        </div>
-      ))}
+        );
+      })}
     </div>
   );
 });
@@ -34,6 +70,7 @@ interface DiceRollerProps {
   isMestre: boolean;
   username: string;
   onSendRoll: (payload: RollBroadcast) => void;
+  onQuickUpdateChar?: (updated: Character) => void;
 }
 
 const readStoredInt = (key: string, fallback: number): number => {
@@ -51,20 +88,29 @@ const readStoredHist = (key: string): RollRecord[] => {
   }
 };
 
-const DiceRoller = memo(function DiceRoller({ activeChar, lobbyId, isMestre, username, onSendRoll }: DiceRollerProps) {
+const DiceRoller = memo(function DiceRoller({
+  activeChar,
+  lobbyId,
+  isMestre,
+  username,
+  onSendRoll,
+  onQuickUpdateChar,
+}: DiceRollerProps) {
+  const { showToast } = useToast();
   const [num, setNum] = useState(() => readStoredInt(`dice_num_${lobbyId}`, 1));
   const [dt, setDt] = useState(() => readStoredInt(`dice_dt_${lobbyId}`, 20));
   const [mb, setMb] = useState(() => readStoredInt(`dice_mb_${lobbyId}`, 0));
   const [fb, setFb] = useState(() => readStoredInt(`dice_fb_${lobbyId}`, 0));
   const [hist, setHist] = useState<RollRecord[]>(() => readStoredHist(`dice_hist_${lobbyId}`));
 
+  const [advMode, setAdvMode] = useState<AdvMode>("normal");
   const [isSecret, setIsSecret] = useState(isMestre);
   const [atk, setAtk] = useState<"none" | AttrKey>("none");
   const [rolling, setRolling] = useState(false);
   const [dispN, setDispN] = useState<number | null>(null);
   const [dispRes, setDispRes] = useState<number[] | null>(null);
   const [lastR, setLastR] = useState<RollRecord | null>(null);
-  const [showSkills, setShowSkills] = useState(false);
+  const [showSkills, setShowSkills] = useState(true);
 
   const rollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
@@ -82,6 +128,78 @@ const DiceRoller = memo(function DiceRoller({ activeChar, lobbyId, isMestre, use
   useEffect(() => { sessionStorage.setItem(`dice_fb_${lobbyId}`, fb.toString()); }, [fb, lobbyId]);
   useEffect(() => { sessionStorage.setItem(`dice_hist_${lobbyId}`, JSON.stringify(hist)); }, [hist, lobbyId]);
 
+  const canUseAdv = num === 1 && dt === 20;
+  const effectiveAdv: AdvMode = canUseAdv ? advMode : "normal";
+
+  const adjustStat = (field: "hp" | "vigor", delta: number) => {
+    if (!activeChar || !onQuickUpdateChar) return;
+    const maxVal = field === "hp" ? activeChar.hpMax : activeChar.vigorMax;
+    const nextVal = Math.max(0, maxVal > 0 ? Math.min(maxVal, activeChar[field] + delta) : activeChar[field] + delta);
+    if (nextVal === activeChar[field]) return;
+    onQuickUpdateChar({ ...activeChar, [field]: nextVal });
+  };
+
+  const handleUseSkill = (skill: Skill) => {
+    if (!activeChar) return;
+    const parsed = parseDiceFormula(skill.damage || "");
+    const costNum = parseResourceCost(skill.cost || "");
+    const resMeta = getResourceMeta(activeChar.bonuses);
+
+    if (costNum && activeChar.vigorMax > 0 && onQuickUpdateChar) {
+      if (activeChar.vigor < costNum) {
+        showToast(`${resMeta.name} insuficiente (${activeChar.vigor}/${costNum}) para ${skill.name}.`, "warning");
+      } else {
+        onQuickUpdateChar({ ...activeChar, vigor: Math.max(0, activeChar.vigor - costNum) });
+      }
+    }
+
+    if (parsed) {
+      const result = rollParsedFormula(parsed);
+      const id = Date.now();
+      const record: RollRecord = {
+        id,
+        label: result.label,
+        res: result.rolls,
+        mb: 0,
+        ab: 0,
+        fb: result.flatBonus,
+        bpd: 0,
+        tb: 0,
+        num: result.rolls.length,
+        total: result.total,
+        attrL: null,
+        skillName: skill.name || "Habilidade",
+        isCrit: result.isCrit,
+        isFail: result.isFail,
+        time: new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
+      };
+
+      setLastR(record);
+      setDispN(result.total);
+      setDispRes(result.rolls);
+      setHist(p => [record, ...p.slice(0, 14)]);
+
+      onSendRoll({
+        id,
+        charName: activeChar.name,
+        dice: result.label,
+        res: result.rolls,
+        attr: "",
+        skillName: skill.name || "Habilidade",
+        total: result.total,
+        bpd: 0,
+        fb: result.flatBonus,
+        isCrit: result.isCrit,
+        isCritFail: result.isFail,
+        isSecret,
+      });
+
+      showToast(`⚡ ${skill.name}: ${result.total} (${result.label})`, result.isCrit ? "success" : "info");
+    } else {
+      showToast(`⚡ ${skill.name} ativada!${costNum ? ` (-${costNum} ${resMeta.name})` : ""}`, "info");
+    }
+  };
+
   const doRoll = () => {
     if (rolling) return;
     setRolling(true);
@@ -94,17 +212,27 @@ const DiceRoller = memo(function DiceRoller({ activeChar, lobbyId, isMestre, use
     rollIntervalRef.current = setInterval(() => {
       const fakeRes = Array.from({ length: num }, () => Math.floor(Math.random() * dt) + 1);
       const sum = fakeRes.reduce((a, b) => a + b, 0);
-      const total = sum + tbFinal + fb;
-
       setDispRes(fakeRes);
-      setDispN(total);
+      setDispN(sum + tbFinal + fb);
 
       if (++i >= 10) {
         if (rollIntervalRef.current) {
           clearInterval(rollIntervalRef.current);
           rollIntervalRef.current = null;
         }
-        const res = Array.from({ length: num }, () => Math.floor(Math.random() * dt) + 1);
+
+        let res: number[];
+        let droppedRoll: number | null = null;
+        if (effectiveAdv !== "normal") {
+          const r1 = Math.floor(Math.random() * 20) + 1;
+          const r2 = Math.floor(Math.random() * 20) + 1;
+          const kept = effectiveAdv === "advantage" ? Math.max(r1, r2) : Math.min(r1, r2);
+          droppedRoll = effectiveAdv === "advantage" ? Math.min(r1, r2) : Math.max(r1, r2);
+          res = [kept];
+        } else {
+          res = Array.from({ length: num }, () => Math.floor(Math.random() * dt) + 1);
+        }
+
         const sumF = res.reduce((a, b) => a + b, 0);
         const totalF = sumF + tbFinal + fb;
         const attrL = atk !== "none" ? (ATTRS.find(a => a.key === atk)?.short ?? null) : null;
@@ -123,6 +251,8 @@ const DiceRoller = memo(function DiceRoller({ activeChar, lobbyId, isMestre, use
           num,
           total: totalF,
           attrL,
+          advMode: effectiveAdv,
+          droppedRoll,
           isCrit,
           isFail,
           time: new Date().toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" }),
@@ -140,6 +270,8 @@ const DiceRoller = memo(function DiceRoller({ activeChar, lobbyId, isMestre, use
           dice: `${num}d${dt}`,
           res,
           attr: attrL || "",
+          advMode: effectiveAdv,
+          droppedRoll,
           total: totalF,
           bpd: bpdFinal,
           fb,
@@ -148,37 +280,73 @@ const DiceRoller = memo(function DiceRoller({ activeChar, lobbyId, isMestre, use
           isSecret,
         });
       }
-    }, 55);
+    }, 50);
   };
 
   const currentBpd = mb + (activeChar && atk !== "none" ? getAttrBonus(activeChar.bonuses, atk) : 0);
   const resMeta = activeChar ? getResourceMeta(activeChar.bonuses) : null;
 
+  const quickBtnStyle: React.CSSProperties = {
+    background: "#0f172a",
+    border: "1px solid #334155",
+    color: "#cbd5e1",
+    borderRadius: "5px",
+    padding: "2px 6px",
+    fontSize: "10px",
+    fontWeight: "bold",
+    cursor: "pointer",
+  };
+
   return (
     <div style={{ display: "flex", flexDirection: "column", gap: "12px", maxWidth: "480px", margin: "0 auto" }}>
       {activeChar && (
-        <div style={{ background: "#1e293b", borderRadius: "10px", padding: "12px" }}>
-          <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "6px", flexWrap: "wrap" }}>
+        <div style={{ background: "#1e293b", border: "1px solid #334155", borderRadius: "12px", padding: "12px" }}>
+          <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "8px", flexWrap: "wrap" }}>
             <span style={{ fontWeight: "bold", fontSize: "15px" }}>{activeChar.name}</span>
             <span style={{ background: "#0f172a", borderRadius: "10px", padding: "1px 8px", fontSize: "11px", color: "#f59e0b" }}>Nv.{activeChar.nivel}</span>
             {activeChar.classe && <span style={{ fontSize: "12px", color: "#94a3b8" }}>{activeChar.classe}</span>}
           </div>
-          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "6px", marginBottom: "6px" }}>
+
+          <div style={{ display: "grid", gap: "8px", marginBottom: "8px" }}>
+            {/* Barra HP + Ajuste Rápido */}
             <div>
-              <div style={{ fontSize: "11px", color: "#94a3b8", marginBottom: "2px" }}>❤️ {activeChar.hp}/{activeChar.hpMax}</div>
-              <div style={{ background: "#0f172a", borderRadius: "4px", height: "5px" }}>
-                <div style={{ background: getHpBarColor(activeChar.hp, activeChar.hpMax), width: `${calcBarPct(activeChar.hp, activeChar.hpMax)}%`, height: "100%", borderRadius: "4px" }} />
+              <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "4px", gap: "4px" }}>
+                <span style={{ fontSize: "12px", color: "#e2e8f0", fontWeight: "bold" }}>❤️ {activeChar.hp}/{activeChar.hpMax}</span>
+                {onQuickUpdateChar && (
+                  <div style={{ display: "flex", gap: "3px" }}>
+                    <button type="button" onClick={() => adjustStat("hp", -5)} style={{ ...quickBtnStyle, color: "#f87171" }}>−5</button>
+                    <button type="button" onClick={() => adjustStat("hp", -1)} style={{ ...quickBtnStyle, color: "#f87171" }}>−1</button>
+                    <button type="button" onClick={() => adjustStat("hp", 1)} style={{ ...quickBtnStyle, color: "#4ade80" }}>+1</button>
+                    <button type="button" onClick={() => adjustStat("hp", 5)} style={{ ...quickBtnStyle, color: "#4ade80" }}>+5</button>
+                  </div>
+                )}
+              </div>
+              <div style={{ background: "#0f172a", borderRadius: "5px", height: "6px", overflow: "hidden" }}>
+                <div style={{ background: getHpBarColor(activeChar.hp, activeChar.hpMax), width: `${calcBarPct(activeChar.hp, activeChar.hpMax)}%`, height: "100%", borderRadius: "5px", transition: "width 0.2s ease" }} />
               </div>
             </div>
+
+            {/* Barra Mana/Vigor + Ajuste Rápido */}
             {activeChar.vigorMax > 0 && resMeta && (
               <div>
-                <div style={{ fontSize: "11px", color: "#94a3b8", marginBottom: "2px" }}>{resMeta.icon} {activeChar.vigor}/{activeChar.vigorMax}</div>
-                <div style={{ background: "#0f172a", borderRadius: "4px", height: "5px" }}>
-                  <div style={{ background: resMeta.color, width: `${calcBarPct(activeChar.vigor, activeChar.vigorMax)}%`, height: "100%", borderRadius: "4px" }} />
+                <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "4px", gap: "4px" }}>
+                  <span style={{ fontSize: "12px", color: "#e2e8f0", fontWeight: "bold" }}>{resMeta.icon} {activeChar.vigor}/{activeChar.vigorMax}</span>
+                  {onQuickUpdateChar && (
+                    <div style={{ display: "flex", gap: "3px" }}>
+                      <button type="button" onClick={() => adjustStat("vigor", -5)} style={{ ...quickBtnStyle, color: "#94a3b8" }}>−5</button>
+                      <button type="button" onClick={() => adjustStat("vigor", -1)} style={{ ...quickBtnStyle, color: "#94a3b8" }}>−1</button>
+                      <button type="button" onClick={() => adjustStat("vigor", 1)} style={{ ...quickBtnStyle, color: resMeta.color }}>+1</button>
+                      <button type="button" onClick={() => adjustStat("vigor", 5)} style={{ ...quickBtnStyle, color: resMeta.color }}>+5</button>
+                    </div>
+                  )}
+                </div>
+                <div style={{ background: "#0f172a", borderRadius: "5px", height: "6px", overflow: "hidden" }}>
+                  <div style={{ background: resMeta.color, width: `${calcBarPct(activeChar.vigor, activeChar.vigorMax)}%`, height: "100%", borderRadius: "5px", transition: "width 0.2s ease" }} />
                 </div>
               </div>
             )}
           </div>
+
           <div style={{ display: "flex", gap: "3px", flexWrap: "wrap" }}>
             {ATTRS.map(a => {
               const val = getAttrBonus(activeChar.bonuses, a.key);
@@ -192,7 +360,7 @@ const DiceRoller = memo(function DiceRoller({ activeChar, lobbyId, isMestre, use
         </div>
       )}
 
-      <div style={{ background: "#1e293b", borderRadius: "10px", padding: "12px" }}>
+      <div style={{ background: "#1e293b", border: "1px solid #334155", borderRadius: "10px", padding: "12px" }}>
         <label style={{ color: "#64748b", fontSize: "11px", fontWeight: "bold" }}>TIPO DE DADO</label>
         <div style={{ display: "flex", gap: "5px", flexWrap: "wrap", marginTop: "8px" }}>
           {DICE.map(d => (
@@ -201,9 +369,40 @@ const DiceRoller = memo(function DiceRoller({ activeChar, lobbyId, isMestre, use
             </button>
           ))}
         </div>
+
+        {canUseAdv && (
+          <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "6px", marginTop: "10px" }}>
+            {([
+              ["normal", "Normal", "#f59e0b"],
+              ["advantage", "▲ Vantagem", "#22c55e"],
+              ["disadvantage", "▼ Desvant.", "#f97316"],
+            ] as const).map(([m, label, activeColor]) => {
+              const active = advMode === m;
+              return (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setAdvMode(m)}
+                  style={{
+                    background: active ? `${activeColor}22` : "#111827",
+                    color: active ? activeColor : "#94a3b8",
+                    border: `1px solid ${active ? activeColor : "#374151"}`,
+                    borderRadius: "7px",
+                    padding: "5px 4px",
+                    fontSize: "11px",
+                    fontWeight: "bold",
+                    cursor: "pointer",
+                  }}
+                >
+                  {label}
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
-      <div style={{ background: "#1e293b", borderRadius: "10px", padding: "12px", display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "8px" }}>
+      <div style={{ background: "#1e293b", border: "1px solid #334155", borderRadius: "10px", padding: "12px", display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "8px" }}>
         <div>
           <label style={{ color: "#64748b", fontSize: "11px", fontWeight: "bold" }}>Nº DADOS</label>
           <div style={{ display: "flex", alignItems: "center", gap: "6px", marginTop: "6px" }}>
@@ -231,7 +430,7 @@ const DiceRoller = memo(function DiceRoller({ activeChar, lobbyId, isMestre, use
       </div>
 
       {activeChar && (
-        <div style={{ background: "#1e293b", borderRadius: "10px", padding: "12px" }}>
+        <div style={{ background: "#1e293b", border: "1px solid #334155", borderRadius: "10px", padding: "12px" }}>
           <label style={{ color: "#64748b", fontSize: "11px", fontWeight: "bold" }}>ATRIBUTO (bônus/dado)</label>
           <div style={{ display: "flex", gap: "5px", flexWrap: "wrap", marginTop: "8px" }}>
             <button onClick={() => setAtk("none")} style={{ background: atk === "none" ? "#f59e0b" : "#111827", color: atk === "none" ? "#111" : "#e2e8f0", border: `1px solid ${atk === "none" ? "#f59e0b" : "#374151"}`, borderRadius: "6px", padding: "4px 10px", cursor: "pointer", fontSize: "12px" }}>Nenhum</button>
@@ -247,25 +446,57 @@ const DiceRoller = memo(function DiceRoller({ activeChar, lobbyId, isMestre, use
         </div>
       )}
 
-      <div style={{ background: "#1e293b", borderRadius: "12px", padding: "16px", textAlign: "center" }}>
-        <div style={{ fontSize: "12px", color: "#64748b", marginBottom: "2px", display: "flex", justifyContent: "center", flexWrap: "wrap", gap: "2px" }}>
-          <span>{num}d{dt}</span>
-          {currentBpd !== 0 && <span style={{ color: currentBpd >= 0 ? "#4ade80" : "#f87171" }}>[{currentBpd >= 0 ? "+" : ""}{currentBpd} /dado]</span>}
-          {fb !== 0 && <span style={{ color: fb >= 0 ? "#a855f7" : "#f87171" }}>[{fb >= 0 ? "+" : ""}{fb} Fixo]</span>}
+      <div style={{ background: "#1e293b", border: "1px solid #334155", borderRadius: "12px", padding: "16px", textAlign: "center" }}>
+        <div style={{ fontSize: "12px", color: "#64748b", marginBottom: "2px", display: "flex", justifyContent: "center", flexWrap: "wrap", gap: "4px" }}>
+          {!rolling && lastR?.skillName ? (
+            <>
+              <span style={{ color: "#c084fc", fontWeight: "bold" }}>⚡ {lastR.skillName}</span>
+              <span>({lastR.label})</span>
+            </>
+          ) : (
+            <>
+              <span>{num}d{dt}</span>
+              {effectiveAdv !== "normal" && (
+                <span style={{ color: effectiveAdv === "advantage" ? "#4ade80" : "#fb923c", fontWeight: "bold" }}>
+                  ({effectiveAdv === "advantage" ? "Vantagem" : "Desvantagem"})
+                </span>
+              )}
+              {currentBpd !== 0 && <span style={{ color: currentBpd >= 0 ? "#4ade80" : "#f87171" }}>[{currentBpd >= 0 ? "+" : ""}{currentBpd} /dado]</span>}
+              {fb !== 0 && <span style={{ color: fb >= 0 ? "#a855f7" : "#f87171" }}>[{fb >= 0 ? "+" : ""}{fb} Fixo]</span>}
+            </>
+          )}
         </div>
 
-        {num > 1 && dispRes && (
-          <div style={{ fontSize: "15px", color: "#cbd5e1", fontWeight: "bold", fontFamily: "monospace", margin: "8px 0" }}>
+        {dispRes && (dispRes.length > 1 || typeof lastR?.droppedRoll === "number") && (
+          <div style={{ fontSize: "14px", color: "#cbd5e1", fontWeight: "bold", fontFamily: "monospace", margin: "6px 0" }}>
             [ {dispRes.join(" + ")} ]
+            {!rolling && typeof lastR?.droppedRoll === "number" && (
+              <span style={{ color: "#64748b", textDecoration: "line-through", marginLeft: "6px" }}>({lastR.droppedRoll})</span>
+            )}
           </div>
         )}
 
-        <div style={{ fontSize: dispN !== null && String(dispN).length > 3 ? "50px" : "68px", fontWeight: "bold", fontFamily: "Georgia", minHeight: "84px", display: "flex", alignItems: "center", justifyContent: "center", color: lastR?.isCrit && !rolling ? "#fbbf24" : lastR?.isFail && !rolling ? "#ef4444" : "#f1f5f9", textShadow: lastR?.isCrit && !rolling ? "0 0 24px #fbbf24" : "none" }}>
+        <div
+          key={lastR?.id ?? "idle"}
+          style={{
+            fontSize: dispN !== null && String(dispN).length > 3 ? "48px" : "66px",
+            fontWeight: "bold",
+            fontFamily: "var(--font-display)",
+            minHeight: "82px",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            color: lastR?.isCrit && !rolling ? "#fbbf24" : lastR?.isFail && !rolling ? "#ef4444" : "#f1f5f9",
+            textShadow: lastR?.isCrit && !rolling ? "0 0 24px #fbbf24" : "none",
+            animation: !rolling && lastR ? "rollPop 0.28s ease-out" : undefined,
+          }}
+        >
           {dispN !== null ? dispN : "—"}
         </div>
 
         {lastR && !rolling && (
           <div style={{ fontSize: "12px", color: "#64748b", marginBottom: "10px" }}>
+            {lastR.skillName && <div style={{ color: "#c084fc", fontWeight: "bold", marginBottom: "2px" }}>⚡ {lastR.skillName}</div>}
             {lastR.isCrit && <div style={{ color: "#fbbf24", fontWeight: "bold" }}>⭐ CRÍTICO! ⭐</div>}
             {lastR.isFail && <div style={{ color: "#ef4444", fontWeight: "bold" }}>💀 FALHA CRÍTICA!</div>}
 
@@ -297,29 +528,27 @@ const DiceRoller = memo(function DiceRoller({ activeChar, lobbyId, isMestre, use
       </div>
 
       {activeChar && activeChar.skills && activeChar.skills.length > 0 && (
-        <div style={{ background: "#1e293b", borderRadius: "10px", padding: "12px" }}>
+        <div style={{ background: "#1e293b", border: "1px solid #334155", borderRadius: "10px", padding: "12px" }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", cursor: "pointer" }} onClick={() => setShowSkills(s => !s)}>
-            <span style={{ color: "#a855f7", fontSize: "13px", fontWeight: "bold" }}>⚡ Habilidades</span>
+            <span style={{ color: "#c084fc", fontSize: "13px", fontWeight: "bold" }}>⚡ Habilidades</span>
             <span style={{ color: "#64748b", fontSize: "12px" }}>{showSkills ? "▲" : "▼"} ({activeChar.skills.length})</span>
           </div>
-          {showSkills && <div style={{ marginTop: "10px" }}><SkillPanel char={activeChar} /></div>}
+          {showSkills && <div style={{ marginTop: "10px" }}><SkillPanel char={activeChar} onUseSkill={handleUseSkill} /></div>}
         </div>
       )}
 
       {hist.length > 0 && (
-        <div style={{ background: "#1e293b", borderRadius: "10px", padding: "12px" }}>
+        <div style={{ background: "#1e293b", border: "1px solid #334155", borderRadius: "10px", padding: "12px" }}>
           <div style={{ color: "#64748b", fontSize: "11px", fontWeight: "bold", marginBottom: "6px" }}>HISTÓRICO LOCAL</div>
           {hist.map((r, i) => (
-            <div key={r.id} style={{ display: "flex", alignItems: "center", gap: "8px", padding: "4px 6px", borderRadius: "6px", background: i === 0 ? "#111827" : "transparent", marginBottom: "2px", opacity: Math.max(0.4, 1 - i * 0.06), flexWrap: "wrap" }}>
+            <div key={r.id} style={{ display: "flex", alignItems: "center", gap: "6px", padding: "4px 6px", borderRadius: "6px", background: i === 0 ? "#111827" : "transparent", marginBottom: "2px", opacity: Math.max(0.45, 1 - i * 0.06), flexWrap: "wrap" }}>
               <span style={{ fontSize: "11px", color: "#475569", minWidth: "34px" }}>{r.time}</span>
+              {r.skillName && <span style={{ fontSize: "11px", color: "#c084fc", fontWeight: "bold" }}>⚡{r.skillName}</span>}
               <span style={{ fontSize: "12px", color: "#94a3b8" }}>{r.label}</span>
-
-              {r.num > 1 && <span style={{ fontSize: "12px", color: "#cbd5e1", fontFamily: "monospace" }}>[{r.res.join(", ")}]</span>}
+              {r.num > 1 && <span style={{ fontSize: "11px", color: "#cbd5e1", fontFamily: "monospace" }}>[{r.res.join(", ")}]</span>}
               {r.attrL && <span style={{ fontSize: "11px", color: "#60a5fa" }}>({r.attrL})</span>}
-
-              {r.bpd !== 0 && <span style={{ fontSize: "11px", color: "#64748b" }} title={`Total extra dos dados: ${r.tb >= 0 ? "+" : ""}${r.tb}`}>[{r.bpd >= 0 ? "+" : ""}{r.bpd} /dado]</span>}
-              {r.fb !== 0 && <span style={{ fontSize: "11px", color: "#a855f7" }} title="Bônus Fixo">[{r.fb >= 0 ? "+" : ""}{r.fb} Fixo]</span>}
-
+              {r.bpd !== 0 && <span style={{ fontSize: "11px", color: "#64748b" }}>[{r.bpd >= 0 ? "+" : ""}{r.bpd}/d]</span>}
+              {r.fb !== 0 && <span style={{ fontSize: "11px", color: "#a855f7" }}>[{r.fb >= 0 ? "+" : ""}{r.fb}F]</span>}
               <span style={{ marginLeft: "auto", fontWeight: "bold", fontSize: "16px", color: r.isCrit ? "#fbbf24" : r.isFail ? "#ef4444" : "#f1f5f9" }}>{r.total}</span>
             </div>
           ))}

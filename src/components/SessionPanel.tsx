@@ -2,6 +2,7 @@
 import { memo } from "react";
 import type { Lobby, Member, Character, User } from "../types";
 import { I } from "../utils/constants";
+import { useToast } from "../hooks/useToast";
 
 interface SessionPanelProps {
   lobby: Lobby;
@@ -15,6 +16,7 @@ interface SessionPanelProps {
 }
 
 const SessionPanel = memo(function SessionPanel({ lobby, member, user, chars, members, isAnotherMasterActive, onSwitchRole, onLeave }: SessionPanelProps) {
+  const { showToast } = useToast();
   return (
     <div style={{ maxWidth: "460px", margin: "0 auto" }}>
       <h2 style={{ color: "#f59e0b", fontFamily: "Georgia", margin: "0 0 14px" }}>👥 {lobby.name}</h2>
@@ -24,7 +26,7 @@ const SessionPanel = memo(function SessionPanel({ lobby, member, user, chars, me
         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "6px" }}>
           <button onClick={() => onSwitchRole("mestre", null)} disabled={isAnotherMasterActive} style={{ padding: "8px 2px", borderRadius: "6px", border: "none", background: member.role === "mestre" ? "#f59e0b" : "#111827", color: member.role === "mestre" ? "#111" : isAnotherMasterActive ? "#374151" : "#e2e8f0", fontSize: "12px", fontWeight: "bold", cursor: isAnotherMasterActive ? "not-allowed" : "pointer", opacity: isAnotherMasterActive ? 0.4 : 1 }}>👑 Mestre</button>
           <button onClick={() => onSwitchRole("espectador", null)} style={{ padding: "8px 2px", borderRadius: "6px", border: "none", background: member.role === "espectador" ? "#a855f7" : "#111827", color: member.role === "espectador" ? "#fff" : "#e2e8f0", fontSize: "12px", fontWeight: "bold", cursor: "pointer" }}>👁️ Assistir</button>
-          <button onClick={() => { if (chars.length > 0) onSwitchRole("jogador", member.charId || chars[0].id); else alert("Forje um herói na Armaria primeiro!"); }} style={{ padding: "8px 2px", borderRadius: "6px", border: "none", background: member.role === "jogador" ? "#3b82f6" : "#111827", color: member.role === "jogador" ? "#fff" : "#e2e8f0", fontSize: "12px", fontWeight: "bold", cursor: "pointer" }}>⚔️ Jogador</button>
+          <button onClick={() => { if (chars.length > 0) onSwitchRole("jogador", member.charId || chars[0].id); else showToast("Forje um herói na Armaria primeiro!", "warning"); }} style={{ padding: "8px 2px", borderRadius: "6px", border: "none", background: member.role === "jogador" ? "#3b82f6" : "#111827", color: member.role === "jogador" ? "#fff" : "#e2e8f0", fontSize: "12px", fontWeight: "bold", cursor: "pointer" }}>⚔️ Jogador</button>
         </div>
         {isAnotherMasterActive && <div style={{ color: "#f87171", fontSize: "11px", fontStyle: "italic", textAlign: "center" }}>⚠️ O Trono do Mestre já está ocupado.</div>}
         {member.role === "jogador" && chars.length > 1 && (

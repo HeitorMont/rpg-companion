@@ -6,7 +6,17 @@ export type ResourceName = "Vigor" | "Mana";
 
 export type Role = "mestre" | "jogador" | "espectador";
 
-export type CanvasTool = "pan" | "select" | "pen" | "eraser" | "ping";
+export type CanvasTool =
+  | "pan"
+  | "select"
+  | "pen"
+  | "eraser"
+  | "ping"
+  | "ruler"
+  | "fog_reveal"
+  | "fog_hide";
+
+export type AdvMode = "normal" | "advantage" | "disadvantage";
 
 export interface User {
   id: string;
@@ -84,6 +94,10 @@ export interface ImageObj {
   h: number;
   dataUrl: string;
   layer: "map" | "token" | string;
+  label?: string;
+  hp?: number;
+  hpMax?: number;
+  borderColor?: string;
 }
 
 export interface Point {
@@ -96,6 +110,18 @@ export interface Linha {
   color: string;
   brush: number;
   points: Point[];
+}
+
+export interface FogStroke {
+  id: string;
+  mode: "reveal" | "hide";
+  radius: number;
+  points: Point[];
+}
+
+export interface RulerMeasurement {
+  start: Point;
+  end: Point;
 }
 
 export interface PingObj {
@@ -125,6 +151,9 @@ export interface RollRecord {
   num: number;
   total: number;
   attrL: string | null;
+  skillName?: string;
+  advMode?: AdvMode;
+  droppedRoll?: number | null;
   isCrit: boolean;
   isFail: boolean;
   time: string;
@@ -136,12 +165,34 @@ export interface RollBroadcast {
   dice: string;
   res: number[];
   attr: string;
+  skillName?: string;
+  advMode?: AdvMode;
+  droppedRoll?: number | null;
   total: number;
   bpd: number;
   fb: number;
   isCrit: boolean;
   isCritFail: boolean;
   isSecret: boolean;
+}
+
+export interface Combatant {
+  id: string;
+  name: string;
+  init: number;
+  isNpc: boolean;
+  hp?: number;
+  hpMax?: number;
+  charId?: string | null;
+  ownerUsername?: string;
+  conditions?: string;
+}
+
+export interface CombatState {
+  entries: Combatant[];
+  turnIndex: number;
+  round: number;
+  active: boolean;
 }
 
 // ── Linhas retornadas pelo Supabase ──────────────────────────────────────────
@@ -180,4 +231,23 @@ export interface MemberRow {
   char_id?: string | null;
   ts: number;
   color?: string | null;
+}
+
+export interface RollLogRow {
+  id: number;
+  lobby_id: string;
+  user_id: string;
+  char_name: string;
+  dice: string;
+  res: number[] | null;
+  attr: string;
+  skill_name: string;
+  total: number;
+  bpd: number;
+  fb: number;
+  is_crit: boolean;
+  is_crit_fail: boolean;
+  is_secret: boolean;
+  adv_mode: string;
+  created_at: number;
 }

@@ -3,6 +3,7 @@ import { supabase } from "./lib/supabase";
 import { useState, useEffect, useCallback, lazy, Suspense } from "react";
 import type { User, Lobby, Character, Member, CharacterRow, Bonuses, LobbyRow } from "./types";
 import LoginScreen from "./components/LoginScreen";
+import { useToast } from "./hooks/useToast";
 
 const LobbyBrowser = lazy(() => import("./components/LobbyBrowser"));
 const RoleSelect = lazy(() => import("./components/RoleSelect"));
@@ -18,6 +19,7 @@ const LoadingFallback = () => (
 );
 
 export default function App() {
+  const { showToast } = useToast();
   const [screen, setScreen] = useState<"loading" | "login" | "lobbies" | "role" | "game">("loading");
   const [user, setUser] = useState<User | null>(null);
   const [lobby, setLobby] = useState<Lobby | null>(null);
@@ -182,9 +184,9 @@ export default function App() {
     } catch (e) {
       console.error("Erro ao salvar personagem:", e);
       await loadChars(user.id);
-      alert("⚠️ A conexão falhou. Suas últimas alterações no personagem não foram salvas.");
+      showToast("A conexão falhou. Suas últimas alterações no personagem não foram salvas.", "error");
     }
-  }, [user, loadChars]);
+  }, [user, loadChars, showToast]);
 
   const deleteChar = useCallback(async (id: string) => {
     if (!user) return;
@@ -199,9 +201,9 @@ export default function App() {
     } catch (e) {
       console.error("Erro ao deletar personagem:", e);
       await loadChars(user.id);
-      alert("⚠️ Erro de conexão. O personagem não pôde ser apagado do servidor.");
+      showToast("Erro de conexão. O personagem não pôde ser apagado do servidor.", "error");
     }
-  }, [user, loadChars]);
+  }, [user, loadChars, showToast]);
 
   const logout = useCallback(async () => {
     if (member && lobby && user) {

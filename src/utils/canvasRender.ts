@@ -1,5 +1,13 @@
 // src/utils/canvasRender.ts
-import type { CanvasTool, ImageObj, Linha, PingObj, SelectionBox } from "../types";
+import type {
+  CanvasTool,
+  FogStroke,
+  ImageObj,
+  Linha,
+  PingObj,
+  RulerMeasurement,
+  SelectionBox,
+} from "../types";
 
 export const MUNDO_W = 2000;
 export const MUNDO_H = 2000;
@@ -7,6 +15,7 @@ export const HANDLE_VISUAL_PX = 10;
 export const HANDLE_HIT_PX = 22;
 export const TEMPO_PING = 4000;
 export const GRID_SIZE = 100;
+export const METERS_PER_SQUARE = 1.5;
 
 export interface TouchLike {
   clientX: number;
@@ -70,6 +79,7 @@ export interface CanvasRenderParams {
   bg: HTMLCanvasElement;
   draw: HTMLCanvasElement;
   fg: HTMLCanvasElement;
+  fogBuffer: HTMLCanvasElement;
   zoom: number;
   panX: number;
   panY: number;
@@ -78,6 +88,10 @@ export interface CanvasRenderParams {
   linhaAtual: Linha | null;
   isDrawing: boolean;
   showGrid: boolean;
+  fogEnabled: boolean;
+  fogReveals: FogStroke[];
+  fogCurrent: FogStroke | null;
+  ruler: RulerMeasurement | null;
   pings: PingObj[];
   isMestre: boolean;
   tool: CanvasTool;
@@ -87,10 +101,60 @@ export interface CanvasRenderParams {
   onImageLoaded: () => void;
 }
 
+const drawFogLayer = (
+  fgCtx: CanvasRenderingContext2D,
+  fogBuffer: HTMLCanvasElement,
+  strokes: FogStroke[],
+  current: FogStroke | null,
+  isMestre: boolean,
+) => {
+  if (fogBuffer.width !== MUNDO_W || fogBuffer.height !== MUNDO_H) {
+    fogBuffer.width = MUNDO_W;
+    fogBuffer.height = MUNDO_H;
+  }
+  const fCtx = fogBuffer.getContext("2d");
+  if (!fCtx) return;
+
+  fCtx.globalCompositeOperation = "source-over";
+  fCtx.fillStyle = "#020617";
+  fCtx.fillRect(0, 0, MUNDO_W, MUNDO_H);
+
+  const allStrokes = current ? [...strokes, current] : strokes;
+  fCtx.lineCap = "round";
+  fCtx.lineJoin = "round";
+
+  for (const s of allStrokes) {
+    if (!s.points.length) continue;
+    fCtx.globalCompositeOperation = s.mode === "reveal" ? "destination-out" : "source-over";
+    fCtx.strokeStyle = "#020617";
+    fCtx.fillStyle = "#020617";
+    fCtx.lineWidth = s.radius * 2;
+
+    if (s.points.length === 1) {
+      fCtx.beginPath();
+      fCtx.arc(s.points[0].x, s.points[0].y, s.radius, 0, Math.PI * 2);
+      fCtx.fill();
+    } else {
+      fCtx.beginPath();
+      fCtx.moveTo(s.points[0].x, s.points[0].y);
+      for (let i = 1; i < s.points.length; i++) {
+        fCtx.lineTo(s.points[i].x, s.points[i].y);
+      }
+      fCtx.stroke();
+    }
+  }
+
+  fgCtx.save();
+  fgCtx.globalAlpha = isMestre ? 0.58 : 1.0;
+  fgCtx.drawImage(fogBuffer, 0, 0);
+  fgCtx.restore();
+};
+
 export function renderCanvasFrame({
   bg,
   draw,
   fg,
+  fogBuffer,
   zoom,
   panX,
   panY,
@@ -99,6 +163,10 @@ export function renderCanvasFrame({
   linhaAtual,
   isDrawing,
   showGrid,
+  fogEnabled,
+  fogReveals,
+  fogCurrent,
+  ruler,
   pings,
   isMestre,
   tool,
@@ -148,7 +216,7 @@ export function renderCanvasFrame({
   // Grade tática
   if (showGrid) {
     bgCtx.save();
-    bgCtx.strokeStyle = "rgba(255, 255, 255, 0.15)";
+    bgCtx.strokeStyle = "rgba(255, 255, 255, 0.14)";
     bgCtx.lineWidth = 1;
     bgCtx.beginPath();
     for (let x = 0; x <= MUNDO_W; x += GRID_SIZE) {
@@ -188,7 +256,7 @@ export function renderCanvasFrame({
     drawCtx.stroke();
   });
 
-  // Camada de tokens (frente)
+  // Camada de tokens (frente) + borda colorida, rótulo e barra de HP
   images.filter(img => img.layer !== "map").forEach(img => {
     let el = imageCache.get(img.id);
     if (!el) {
@@ -200,7 +268,113 @@ export function renderCanvasFrame({
     if (el.complete && el.naturalWidth !== 0) {
       fgCtx.drawImage(el, img.x, img.y, img.w, img.h);
     }
+
+    if (img.borderColor) {
+      fgCtx.save();
+      fgCtx.strokeStyle = img.borderColor;
+      fgCtx.lineWidth = 3 / zoom;
+      fgCtx.strokeRect(img.x, img.y, img.w, img.h);
+      fgCtx.restore();
+    }
+
+    // Barra de HP do token
+    if (typeof img.hpMax === "number" && img.hpMax > 0 && typeof img.hp === "number") {
+      const ratio = Math.max(0, Math.min(1, img.hp / img.hpMax));
+      const barH = Math.max(6, 7 / zoom);
+      const barY = img.y + img.h + 3 / zoom;
+      fgCtx.save();
+      fgCtx.fillStyle = "rgba(2, 6, 23, 0.85)";
+      fgCtx.fillRect(img.x, barY, img.w, barH);
+      fgCtx.fillStyle = ratio > 0.5 ? "#22c55e" : ratio > 0.25 ? "#eab308" : "#ef4444";
+      fgCtx.fillRect(img.x, barY, img.w * ratio, barH);
+      fgCtx.strokeStyle = "rgba(148, 163, 184, 0.45)";
+      fgCtx.lineWidth = 1 / zoom;
+      fgCtx.strokeRect(img.x, barY, img.w, barH);
+      fgCtx.restore();
+    }
+
+    // Nome / Rótulo do token
+    if (img.label && img.label.trim()) {
+      fgCtx.save();
+      const fontSize = Math.max(10, 12 / zoom);
+      fgCtx.font = `bold ${fontSize}px 'Inter', 'Segoe UI', sans-serif`;
+      const text = img.label.trim();
+      const textW = fgCtx.measureText(text).width;
+      const padX = 7 / zoom;
+      const pillH = fontSize + 6 / zoom;
+      const pillW = textW + padX * 2;
+      const hasHpBar = typeof img.hpMax === "number" && img.hpMax > 0 && typeof img.hp === "number";
+      const extraY = hasHpBar ? Math.max(10, 12 / zoom) : 4 / zoom;
+      const pillX = img.x + (img.w - pillW) / 2;
+      const pillY = img.y + img.h + extraY;
+
+      fgCtx.fillStyle = "rgba(15, 23, 42, 0.88)";
+      fgCtx.fillRect(pillX, pillY, pillW, pillH);
+      fgCtx.strokeStyle = img.borderColor || "rgba(148, 163, 184, 0.35)";
+      fgCtx.lineWidth = 1 / zoom;
+      fgCtx.strokeRect(pillX, pillY, pillW, pillH);
+
+      fgCtx.fillStyle = "#f8fafc";
+      fgCtx.textBaseline = "middle";
+      fgCtx.textAlign = "center";
+      fgCtx.fillText(text, img.x + img.w / 2, pillY + pillH / 2);
+      fgCtx.restore();
+    }
   });
+
+  // Névoa de Guerra (acima dos mapas/desenhos/tokens, abaixo de pings, régua e UI de seleção)
+  if (fogEnabled) {
+    drawFogLayer(fgCtx, fogBuffer, fogReveals, fogCurrent, isMestre);
+  }
+
+  // Régua de medição
+  if (ruler) {
+    const dx = ruler.end.x - ruler.start.x;
+    const dy = ruler.end.y - ruler.start.y;
+    const distPx = Math.hypot(dx, dy);
+    const squares = distPx / GRID_SIZE;
+    const meters = squares * METERS_PER_SQUARE;
+
+    fgCtx.save();
+    fgCtx.strokeStyle = "#f59e0b";
+    fgCtx.lineWidth = 3 / zoom;
+    fgCtx.setLineDash([10 / zoom, 6 / zoom]);
+    fgCtx.beginPath();
+    fgCtx.moveTo(ruler.start.x, ruler.start.y);
+    fgCtx.lineTo(ruler.end.x, ruler.end.y);
+    fgCtx.stroke();
+    fgCtx.setLineDash([]);
+
+    for (const pt of [ruler.start, ruler.end]) {
+      fgCtx.beginPath();
+      fgCtx.arc(pt.x, pt.y, 5 / zoom, 0, Math.PI * 2);
+      fgCtx.fillStyle = "#f59e0b";
+      fgCtx.fill();
+      fgCtx.strokeStyle = "#0f172a";
+      fgCtx.lineWidth = 2 / zoom;
+      fgCtx.stroke();
+    }
+
+    const label = `${squares.toFixed(1)} sq · ${meters.toFixed(1)}m`;
+    const fontSize = 13 / zoom;
+    fgCtx.font = `bold ${fontSize}px 'Inter', sans-serif`;
+    const tw = fgCtx.measureText(label).width;
+    const mx = (ruler.start.x + ruler.end.x) / 2;
+    const my = (ruler.start.y + ruler.end.y) / 2 - 18 / zoom;
+    const bw = tw + 16 / zoom;
+    const bh = 24 / zoom;
+
+    fgCtx.fillStyle = "rgba(15, 23, 42, 0.94)";
+    fgCtx.fillRect(mx - bw / 2, my - bh / 2, bw, bh);
+    fgCtx.strokeStyle = "#f59e0b";
+    fgCtx.lineWidth = 1.5 / zoom;
+    fgCtx.strokeRect(mx - bw / 2, my - bh / 2, bw, bh);
+    fgCtx.fillStyle = "#fbbf24";
+    fgCtx.textAlign = "center";
+    fgCtx.textBaseline = "middle";
+    fgCtx.fillText(label, mx, my);
+    fgCtx.restore();
+  }
 
   // Pings animados
   const agora = Date.now();
@@ -258,7 +432,7 @@ export function renderCanvasFrame({
         fgCtx.save();
         fgCtx.fillStyle = corCamada;
         const fontSize = 11 / zoom;
-        fgCtx.font = `bold ${fontSize}px 'Segoe UI', sans-serif`;
+        fgCtx.font = `bold ${fontSize}px 'Inter', 'Segoe UI', sans-serif`;
         const txtWidth = fgCtx.measureText(textoLabel).width;
         const badgeH = 18 / zoom;
         const badgeW = txtWidth + 12 / zoom;
@@ -277,10 +451,8 @@ export function renderCanvasFrame({
         fgCtx.save();
         fgCtx.shadowColor = "rgba(0,0,0,0.5)";
         fgCtx.shadowBlur = 4 / zoom;
-
         fgCtx.fillStyle = "#ffffff";
         fgCtx.fillRect(handleX, handleY, hv * 2, hv * 2);
-
         fgCtx.strokeStyle = corCamada;
         fgCtx.lineWidth = 2 / zoom;
         fgCtx.strokeRect(handleX, handleY, hv * 2, hv * 2);
@@ -289,14 +461,12 @@ export function renderCanvasFrame({
         const arrowSize = hv * 0.9;
         const cx = handleX + hv;
         const cy = handleY + hv;
-
         fgCtx.beginPath();
         fgCtx.moveTo(cx + arrowSize * 0.15, cy + arrowSize * 0.15);
         fgCtx.lineTo(cx + arrowSize, cy + arrowSize * 0.15);
         fgCtx.lineTo(cx + arrowSize * 0.15, cy + arrowSize);
         fgCtx.closePath();
         fgCtx.fill();
-
         fgCtx.restore();
 
         const smallH = (HANDLE_VISUAL_PX * 0.65) / zoom;
