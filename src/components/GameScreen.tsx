@@ -147,7 +147,17 @@ const CanvasToolbar = memo(function CanvasToolbar({
   onRequestClear,
 }: CanvasToolbarProps) {
   const [openPop, setOpenPop] = useState<"fog" | "token" | "library" | null>(null);
+  const [hoveredTip, setHoveredTip] = useState<{ label: string; hint?: string; hintColor?: string; x: number; y: number } | null>(null);
   const popRef = useRef<HTMLDivElement>(null);
+
+  const tipProps = (label: string, hint?: string, hintColor?: string) => ({
+    onMouseEnter: (e: React.MouseEvent<HTMLElement>) => {
+      const r = e.currentTarget.getBoundingClientRect();
+      setHoveredTip({ label, hint, hintColor, x: r.left + r.width / 2, y: r.top - 10 });
+    },
+    onMouseLeave: () => setHoveredTip(null),
+    "aria-label": label,
+  });
 
   useEffect(() => {
     const handler = (e: MouseEvent) => {
@@ -354,20 +364,78 @@ const CanvasToolbar = memo(function CanvasToolbar({
         </div>
       )}
 
+      {/* Tooltip customizado de alto contraste para os ícones da barra */}
+      {hoveredTip && (
+        <div
+          style={{
+            position: "fixed",
+            left: `${hoveredTip.x}px`,
+            top: `${hoveredTip.y}px`,
+            transform: "translate(-50%, -100%)",
+            zIndex: 9999,
+            pointerEvents: "none",
+            background: "rgba(11, 17, 32, 0.96)",
+            border: "1px solid rgba(245, 158, 11, 0.45)",
+            borderRadius: "9px",
+            padding: "6px 10px",
+            boxShadow: "0 10px 24px rgba(0, 0, 0, 0.65)",
+            backdropFilter: "blur(10px)",
+            display: "flex",
+            alignItems: "center",
+            gap: "6px",
+            whiteSpace: "nowrap",
+            animation: "tooltipPop 0.12s ease-out forwards",
+          }}
+        >
+          <span style={{ fontSize: "12px", fontWeight: "bold", color: "#f8fafc" }}>{hoveredTip.label}</span>
+          {hoveredTip.hint && (
+            <span
+              style={{
+                fontSize: "10px",
+                fontWeight: "bold",
+                color: hoveredTip.hintColor || "#fbbf24",
+                background: "rgba(255, 255, 255, 0.07)",
+                border: "1px solid rgba(148, 163, 184, 0.25)",
+                borderRadius: "5px",
+                padding: "1px 5px",
+              }}
+            >
+              {hoveredTip.hint}
+            </span>
+          )}
+          <div
+            style={{
+              position: "absolute",
+              left: "50%",
+              bottom: "-5px",
+              width: "8px",
+              height: "8px",
+              background: "rgba(11, 17, 32, 0.96)",
+              borderRight: "1px solid rgba(245, 158, 11, 0.45)",
+              borderBottom: "1px solid rgba(245, 158, 11, 0.45)",
+              transform: "translateX(-50%) rotate(45deg)",
+            }}
+          />
+        </div>
+      )}
+
       {/* Toolbar Principal */}
-      <div style={{ position: "absolute", bottom: "14px", left: "50%", transform: "translateX(-50%)", background: "rgba(30, 41, 59, 0.96)", border: "1px solid #334155", borderRadius: "16px", padding: "6px 8px", display: "flex", alignItems: "center", gap: "3px", zIndex: 20, boxShadow: "0 6px 28px rgba(0,0,0,.6)", maxWidth: "calc(100% - 20px)", overflowX: "auto", backdropFilter: "blur(8px)" }}>
+      <div
+        onScroll={() => setHoveredTip(null)}
+        style={{ position: "absolute", bottom: "14px", left: "50%", transform: "translateX(-50%)", background: "rgba(30, 41, 59, 0.96)", border: "1px solid #334155", borderRadius: "16px", padding: "6px 8px", display: "flex", alignItems: "center", gap: "3px", zIndex: 20, boxShadow: "0 6px 28px rgba(0,0,0,.6)", maxWidth: "calc(100% - 20px)", overflowX: "auto", backdropFilter: "blur(8px)" }}
+      >
         {tools.map(t => (
           <div key={t.id} style={{ display: "flex", alignItems: "center", gap: "3px", flexShrink: 0 }}>
             <button
-              title={t.label}
-              onClick={() => { cv.setTool(t.id); if (t.id !== "select") cv.setSelImg([]); setOpenPop(null); }}
+              {...tipProps(t.label, cv.tool === t.id ? "ATIVA" : undefined, "#fbbf24")}
+              onClick={() => { cv.setTool(t.id); if (t.id !== "select") cv.setSelImg([]); setOpenPop(null); setHoveredTip(null); }}
               style={{ width: "36px", height: "36px", borderRadius: "10px", border: "none", background: cv.tool === t.id ? "#f59e0b" : "transparent", color: cv.tool === t.id ? "#111" : "#94a3b8", cursor: "pointer", fontSize: "15px", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}
             >
               {t.icon}
             </button>
             {isMestre && t.id === "eraser" && (
               <button
-                title="Desfazer último traço (Ctrl+Z)"
+                {...tipProps("Desfazer traço", "Ctrl+Z", "#93c5fd")}
                 onClick={cv.undoLastStroke}
                 disabled={!cv.canUndo}
                 style={{ width: "36px", height: "36px", borderRadius: "10px", border: "none", background: "transparent", color: cv.canUndo ? "#cbd5e1" : "#334155", cursor: cv.canUndo ? "pointer" : "not-allowed", fontSize: "15px", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}
@@ -380,11 +448,11 @@ const CanvasToolbar = memo(function CanvasToolbar({
 
         <div style={{ width: "1px", height: "24px", background: "#334155", margin: "0 2px", flexShrink: 0 }} />
 
-        <button title="Resetar câmera e zoom (100%)" onClick={cv.resetCamera} style={{ height: "30px", padding: "0 7px", borderRadius: "8px", border: "1px solid #334155", background: "#0f172a", color: "#cbd5e1", cursor: "pointer", fontSize: "11px", fontWeight: "bold", flexShrink: 0 }}>
+        <button {...tipProps("Resetar câmera e zoom", "100%", "#cbd5e1")} onClick={cv.resetCamera} style={{ height: "30px", padding: "0 7px", borderRadius: "8px", border: "1px solid #334155", background: "#0f172a", color: "#cbd5e1", cursor: "pointer", fontSize: "11px", fontWeight: "bold", flexShrink: 0 }}>
           {zoomPct}%
         </button>
 
-        <button title="Exportar mapa em PNG" onClick={() => cv.exportCanvasPng(lobbyName)} style={{ width: "36px", height: "36px", borderRadius: "10px", border: "none", background: "transparent", color: "#94a3b8", cursor: "pointer", fontSize: "15px", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+        <button {...tipProps("Exportar mapa em PNG", "Foto", "#93c5fd")} onClick={() => cv.exportCanvasPng(lobbyName)} style={{ width: "36px", height: "36px", borderRadius: "10px", border: "none", background: "transparent", color: "#94a3b8", cursor: "pointer", fontSize: "15px", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
           📸
         </button>
 
@@ -392,20 +460,20 @@ const CanvasToolbar = memo(function CanvasToolbar({
           <>
             <div style={{ width: "1px", height: "24px", background: "#334155", margin: "0 2px", flexShrink: 0 }} />
 
-            <div title="Cor do Traço" onClick={() => setOpenPop(null)} style={{ width: "36px", height: "36px", borderRadius: "10px", background: "transparent", color: "#94a3b8", cursor: "pointer", position: "relative", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
+            <div {...tipProps("Cor do Traço", cv.color.toUpperCase(), cv.color)} onClick={() => setOpenPop(null)} style={{ width: "36px", height: "36px", borderRadius: "10px", background: "transparent", color: "#94a3b8", cursor: "pointer", position: "relative", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>
               <span style={{ fontSize: "15px", pointerEvents: "none" }}>🎨</span>
               <div style={{ width: "16px", height: "4px", background: cv.color, borderRadius: "2px", marginTop: "2px", pointerEvents: "none" }} />
               <input type="color" value={cv.color} onChange={e => { cv.setColor(e.target.value); cv.setTool("pen"); }} style={{ position: "absolute", opacity: 0, width: "100%", height: "100%", cursor: "pointer", top: 0, left: 0 }} />
             </div>
 
-            <button title="Alternar Grade Tática" onClick={() => cv.setShowGrid(!cv.showGrid)} style={{ width: "36px", height: "36px", borderRadius: "10px", border: "none", background: cv.showGrid ? "#3b82f6" : "transparent", color: cv.showGrid ? "#fff" : "#94a3b8", cursor: "pointer", fontSize: "15px", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>▦</button>
-            <button title="Imã da Grade (Snap)" onClick={() => cv.setSnapToGrid(!cv.snapToGrid)} style={{ width: "36px", height: "36px", borderRadius: "10px", border: "none", background: cv.snapToGrid ? "#22c55e" : "transparent", color: cv.snapToGrid ? "#111" : "#94a3b8", cursor: "pointer", fontSize: "15px", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>🧲</button>
-            <button title={cv.mapLocked ? "Mapa de Fundo Travado" : "Travar Mapa de Fundo"} onClick={() => cv.setMapLocked(!cv.mapLocked)} style={{ width: "36px", height: "36px", borderRadius: "10px", border: "none", background: cv.mapLocked ? "#f59e0b" : "transparent", color: cv.mapLocked ? "#111" : "#94a3b8", cursor: "pointer", fontSize: "15px", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{cv.mapLocked ? "🔒" : "🔓"}</button>
-            <button title={cv.allowPlayerTokenMove ? "Jogadores podem mover seus tokens" : "Jogadores bloqueados de mover tokens"} onClick={() => cv.setAllowPlayerTokenMove(!cv.allowPlayerTokenMove)} style={{ width: "36px", height: "36px", borderRadius: "10px", border: "none", background: cv.allowPlayerTokenMove ? "rgba(59,130,246,0.28)" : "transparent", color: cv.allowPlayerTokenMove ? "#60a5fa" : "#64748b", cursor: "pointer", fontSize: "15px", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>🏃</button>
-            <button title="Névoa de Guerra" onClick={() => setOpenPop(openPop === "fog" ? null : "fog")} style={{ width: "36px", height: "36px", borderRadius: "10px", border: "none", background: cv.fogEnabled || isFogTool ? "#7c3aed" : "transparent", color: cv.fogEnabled || isFogTool ? "#fff" : "#94a3b8", cursor: "pointer", fontSize: "15px", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>🌫️</button>
-            <button title="Biblioteca de imagens da sala" onClick={() => { const next = openPop === "library" ? null : "library"; setOpenPop(next); if (next === "library") void cv.loadLibrary(); }} style={{ width: "36px", height: "36px", borderRadius: "10px", border: "none", background: openPop === "library" ? "#374151" : "transparent", color: "#94a3b8", cursor: "pointer", fontSize: "15px", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>📚</button>
-            <button title="Inserir Imagem / Token" onClick={onTriggerFileUpload} style={{ width: "36px", height: "36px", borderRadius: "10px", border: "none", background: "transparent", color: "#94a3b8", cursor: "pointer", fontSize: "15px", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>🖼️</button>
-            <button title="Limpar Canvas" onClick={onRequestClear} style={{ width: "36px", height: "36px", borderRadius: "10px", border: "none", background: "transparent", color: "#ef4444", cursor: "pointer", fontSize: "15px", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>🗑️</button>
+            <button {...tipProps("Grade Tática", cv.showGrid ? "VISÍVEL" : "OCULTA", cv.showGrid ? "#60a5fa" : "#94a3b8")} onClick={() => { cv.setShowGrid(!cv.showGrid); setHoveredTip(null); }} style={{ width: "36px", height: "36px", borderRadius: "10px", border: "none", background: cv.showGrid ? "#3b82f6" : "transparent", color: cv.showGrid ? "#fff" : "#94a3b8", cursor: "pointer", fontSize: "15px", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>▦</button>
+            <button {...tipProps("Imã da Grade (Snap)", cv.snapToGrid ? "ATIVADO" : "DESATIVADO", cv.snapToGrid ? "#4ade80" : "#94a3b8")} onClick={() => { cv.setSnapToGrid(!cv.snapToGrid); setHoveredTip(null); }} style={{ width: "36px", height: "36px", borderRadius: "10px", border: "none", background: cv.snapToGrid ? "#22c55e" : "transparent", color: cv.snapToGrid ? "#111" : "#94a3b8", cursor: "pointer", fontSize: "15px", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>🧲</button>
+            <button {...tipProps("Mapa de Fundo", cv.mapLocked ? "TRAVADO" : "LIVRE", cv.mapLocked ? "#fbbf24" : "#94a3b8")} onClick={() => { cv.setMapLocked(!cv.mapLocked); setHoveredTip(null); }} style={{ width: "36px", height: "36px", borderRadius: "10px", border: "none", background: cv.mapLocked ? "#f59e0b" : "transparent", color: cv.mapLocked ? "#111" : "#94a3b8", cursor: "pointer", fontSize: "15px", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>{cv.mapLocked ? "🔒" : "🔓"}</button>
+            <button {...tipProps("Tokens dos Jogadores", cv.allowPlayerTokenMove ? "PODEM MOVER" : "BLOQUEADOS", cv.allowPlayerTokenMove ? "#60a5fa" : "#94a3b8")} onClick={() => { cv.setAllowPlayerTokenMove(!cv.allowPlayerTokenMove); setHoveredTip(null); }} style={{ width: "36px", height: "36px", borderRadius: "10px", border: "none", background: cv.allowPlayerTokenMove ? "rgba(59,130,246,0.28)" : "transparent", color: cv.allowPlayerTokenMove ? "#60a5fa" : "#64748b", cursor: "pointer", fontSize: "15px", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>🏃</button>
+            <button {...tipProps("Névoa de Guerra", cv.fogEnabled ? "ATIVA" : "DESATIVADA", cv.fogEnabled ? "#c084fc" : "#94a3b8")} onClick={() => { setOpenPop(openPop === "fog" ? null : "fog"); setHoveredTip(null); }} style={{ width: "36px", height: "36px", borderRadius: "10px", border: "none", background: cv.fogEnabled || isFogTool ? "#7c3aed" : "transparent", color: cv.fogEnabled || isFogTool ? "#fff" : "#94a3b8", cursor: "pointer", fontSize: "15px", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>🌫️</button>
+            <button {...tipProps("Biblioteca da Sala", "Reutilizar", "#cbd5e1")} onClick={() => { const next = openPop === "library" ? null : "library"; setOpenPop(next); setHoveredTip(null); if (next === "library") void cv.loadLibrary(); }} style={{ width: "36px", height: "36px", borderRadius: "10px", border: "none", background: openPop === "library" ? "#374151" : "transparent", color: "#94a3b8", cursor: "pointer", fontSize: "15px", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>📚</button>
+            <button {...tipProps("Inserir Imagem / Token", "Ctrl+V", "#93c5fd")} onClick={() => { setHoveredTip(null); onTriggerFileUpload(); }} style={{ width: "36px", height: "36px", borderRadius: "10px", border: "none", background: "transparent", color: "#94a3b8", cursor: "pointer", fontSize: "15px", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>🖼️</button>
+            <button {...tipProps("Limpar Canvas", "Apagar tudo", "#f87171")} onClick={() => { setHoveredTip(null); onRequestClear(); }} style={{ width: "36px", height: "36px", borderRadius: "10px", border: "none", background: "transparent", color: "#ef4444", cursor: "pointer", fontSize: "15px", display: "flex", alignItems: "center", justifyContent: "center", flexShrink: 0 }}>🗑️</button>
           </>
         )}
       </div>
