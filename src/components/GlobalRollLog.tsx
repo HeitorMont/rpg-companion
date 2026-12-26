@@ -1,69 +1,50 @@
 // src/components/GlobalRollLog.tsx
-import { useEffect, useState } from "react";
-import { supabase } from "../lib/supabase";
+import { useState } from "react";
+import type { RollBroadcast } from "../types";
 
 interface GlobalRollLogProps {
-  lobbyId: string;
+  rolls: RollBroadcast[];
+  hasNew: boolean;
+  onClear: () => void;
+  onMarkRead: () => void;
   visible?: boolean;
-  isMestre?: boolean; // 🔮 Propriedade para validar o Escudo do Mestre
 }
 
-export default function GlobalRollLog({ lobbyId, visible = true, isMestre = false }: GlobalRollLogProps) {
-  const [rolls, setRolls] = useState<any[]>([]);
+export default function GlobalRollLog({
+  rolls,
+  hasNew,
+  onClear,
+  onMarkRead,
+  visible = true,
+}: GlobalRollLogProps) {
   const [isOpen, setIsOpen] = useState(false);
-  const [hasNew, setHasNew] = useState(false);
 
-  useEffect(() => {
-    const canal = supabase.channel(`mesa_rolls_${lobbyId}`, {
-      config: { broadcast: { self: true } },
-    });
-    
-    canal.on("broadcast", { event: "new_roll" }, (payload) => {
-      const incoming = payload.payload;
-      
-      // 🛡️ ESCUDO DO MESTRE: Se for uma rolagem secreta e quem está olhando NÃO for o mestre, barra o dado!
-      if (incoming.isSecret && !isMestre) {
-        return;
-      }
-      
-      setRolls(prev => {
-        if (incoming.id && prev.some(r => r.id === incoming.id)) {
-          return prev;
-        }
-        return [incoming, ...prev].slice(0, 50);
-      }); 
-      
-      setHasNew(true);
-    }).subscribe();
-
-    return () => { supabase.removeChannel(canal); };
-  }, [lobbyId, isMestre]);
-
-  useEffect(() => {
-    if (isOpen) {
-      setHasNew(false);
+  const toggleOpen = () => {
+    const next = !isOpen;
+    setIsOpen(next);
+    if (next) {
+      onMarkRead();
     }
-  }, [isOpen]);
+  };
 
   return (
-    <div 
-      style={{ 
-        position: "absolute", 
-        left: "20px", 
-        bottom: "90px", 
-        zIndex: 60, 
-        display: "flex", 
-        flexDirection: "column-reverse", 
+    <div
+      style={{
+        position: "absolute",
+        left: "20px",
+        bottom: "90px",
+        zIndex: 60,
+        display: "flex",
+        flexDirection: "column-reverse",
         gap: "8px",
         pointerEvents: "none",
         visibility: visible && rolls.length > 0 ? "visible" : "hidden",
         opacity: visible && rolls.length > 0 ? 1 : 0,
-        transition: "opacity 0.2s ease"
+        transition: "opacity 0.2s ease",
       }}
     >
-      
       <button
-        onClick={() => setIsOpen(!isOpen)}
+        onClick={toggleOpen}
         style={{
           pointerEvents: "auto",
           background: "#1e3a5f",
@@ -81,15 +62,15 @@ export default function GlobalRollLog({ lobbyId, visible = true, isMestre = fals
           width: "fit-content",
           position: "relative",
           userSelect: "none",
-          transition: "background 0.2s"
+          transition: "background 0.2s",
         }}
         onMouseEnter={(e) => (e.currentTarget.style.background = "#1d4ed8")}
         onMouseLeave={(e) => (e.currentTarget.style.background = "#1e3a5f")}
       >
         🎲 {isOpen ? "Ocultar Dados" : "Histórico de Dados"}
-        
+
         {!isOpen && hasNew && (
-          <span 
+          <span
             style={{
               position: "absolute",
               top: "-3px",
@@ -99,8 +80,8 @@ export default function GlobalRollLog({ lobbyId, visible = true, isMestre = fals
               height: "10px",
               borderRadius: "50%",
               boxShadow: "0 0 8px #ef4444",
-              animation: "pulseNotification 1.2s infinite"
-            }} 
+              animation: "pulseNotification 1.2s infinite",
+            }}
           />
         )}
       </button>
@@ -118,7 +99,7 @@ export default function GlobalRollLog({ lobbyId, visible = true, isMestre = fals
             display: "flex",
             flexDirection: "column",
             overflow: "hidden",
-            animation: "slideUpFade 0.25s ease-out"
+            animation: "slideUpFade 0.25s ease-out",
           }}
         >
           <div style={{ background: "#0f172a", padding: "10px 14px", borderBottom: "1px solid #1f2937", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
@@ -127,7 +108,7 @@ export default function GlobalRollLog({ lobbyId, visible = true, isMestre = fals
             </span>
             {rolls.length > 0 && (
               <button
-                onClick={() => setRolls([])}
+                onClick={onClear}
                 style={{ background: "transparent", border: "none", color: "#6b7280", cursor: "pointer", fontSize: "11px", transition: "color 0.2s" }}
                 onMouseEnter={(e) => (e.currentTarget.style.color = "#ef4444")}
                 onMouseLeave={(e) => (e.currentTarget.style.color = "#6b7280")}
@@ -139,23 +120,23 @@ export default function GlobalRollLog({ lobbyId, visible = true, isMestre = fals
 
           <div style={{ padding: "10px", maxHeight: "280px", overflowY: "auto", display: "flex", flexDirection: "column", gap: "8px" }}>
             {rolls.map((r, idx) => (
-              <div 
-                key={r.id || idx} 
-                style={{ 
-                  background: r.isSecret ? "rgba(88, 28, 135, 0.2)" : "rgba(30, 41, 59, 0.4)", 
-                  border: r.isSecret ? "1px solid #5b21b6" : "1px solid #1e293b", 
-                  borderLeft: r.isCrit ? "4px solid #fde047" : r.isCritFail ? "4px solid #ef4444" : r.isSecret ? "4px solid #a855f7" : "4px solid #3b82f6", 
-                  borderRadius: "8px", 
-                  padding: "8px 12px", 
-                  color: "#e2e8f0", 
-                  display: "flex", 
-                  flexDirection: "column", 
-                  gap: "4px" 
+              <div
+                key={r.id || idx}
+                style={{
+                  background: r.isSecret ? "rgba(88, 28, 135, 0.2)" : "rgba(30, 41, 59, 0.4)",
+                  border: r.isSecret ? "1px solid #5b21b6" : "1px solid #1e293b",
+                  borderLeft: r.isCrit ? "4px solid #fde047" : r.isCritFail ? "4px solid #ef4444" : r.isSecret ? "4px solid #a855f7" : "4px solid #3b82f6",
+                  borderRadius: "8px",
+                  padding: "8px 12px",
+                  color: "#e2e8f0",
+                  display: "flex",
+                  flexDirection: "column",
+                  gap: "4px",
                 }}
               >
                 <div style={{ fontSize: "11px", color: "#94a3b8", textTransform: "uppercase", letterSpacing: "0.5px", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
                   <div>
-                    <strong style={{ color: "#fff" }}>{r.charName}</strong> 
+                    <strong style={{ color: "#fff" }}>{r.charName}</strong>
                     <span style={{ fontSize: "10px", color: "#64748b", marginLeft: "4px" }}>
                       {r.attr ? `• ${r.attr}` : ""}
                     </span>
@@ -166,7 +147,7 @@ export default function GlobalRollLog({ lobbyId, visible = true, isMestre = fals
                     {r.isCritFail && <span style={{ color: "#fca5a5", fontWeight: "bold", fontSize: "10px" }}>💀 FALHA</span>}
                   </div>
                 </div>
-                
+
                 <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px" }}>
                   <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: "4px", fontSize: "12px", fontFamily: "monospace" }}>
                     <span style={{ color: "#cbd5e1" }}>{r.dice}</span>
@@ -198,7 +179,6 @@ export default function GlobalRollLog({ lobbyId, visible = true, isMestre = fals
           100% { transform: scale(0.9); box-shadow: 0 0 0 0 rgba(239, 68, 68, 0); }
         }
       `}</style>
-
     </div>
   );
 }

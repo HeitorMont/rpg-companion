@@ -1,0 +1,512 @@
+-- ============================================================================
+-- RPG Companion — Limpeza Completa (Opção B) + Migração Supabase Auth + RLS
+-- Projeto: cuqzlhrkmceqjgbytdww (Postgres 17)
+-- ============================================================================
+-- Rode este script inteiro de uma vez no SQL Editor do Supabase Dashboard.
+-- Depois, em Authentication -> Providers -> Email, desative "Confirm email"
+-- para que o cadastro com Usuário + Senha funcione imediatamente.
+-- ============================================================================
+
+begin;
+
+-- 1. Limpeza total dos dados antigos (Opção B)
+truncate table
+  public.members,
+  public.canvas_state,
+  public.characters,
+  public.lobbies,
+  public.users
+cascade;
+
+-- 2. Remover RPCs antigas inseguras (SECURITY DEFINER abertas para anon)
+drop function if exists public.buscar_meus_personagens(text, text);
+drop function if exists public.deletar_meu_personagem(text, text, text);
+drop function if exists public.salvar_meu_personagem(
+  text, text, text, text, text, text, integer, integer, integer, integer, integer, jsonb, jsonb, text
+);
+
+-- 3. Remover chaves estrangeiras antigas e a tabela caseira public.users
+alter table public.characters drop constraint if exists characters_owner_fkey;
+alter table public.lobbies    drop constraint if exists lobbies_owner_id_fkey;
+drop table if exists public.users cascade;
+
+-- 4. Schema privado (não exposto na API PostgREST) para segredos e triggers
+create schema if not exists private;
+revoke all on schema private from public, anon, authenticated;
+
+-- 5. Tabela de perfis vinculada ao Supabase Auth (auth.users)
+create table if not exists public.profiles (
+  id uuid primary key references auth.users(id) on delete cascade,
+  username text unique not null check (username ~ '^[a-z0-9_-]{3,20}$'),
+  created_at timestamptz not null default now()
+);
+
+alter table public.profiles enable row level security;
+
+drop policy if exists "profiles_select_authenticated" on public.profiles;
+drop policy if exists "profiles_insert_own" on public.profiles;
+drop policy if exists "profiles_update_own" on public.profiles;
+
+create policy "profiles_select_authenticated"
+  on public.profiles for select
+  to authenticated
+  using (true);
+
+create policy "profiles_insert_own"
+  on public.profiles for insert
+  to authenticated
+  with check ((select auth.uid()) = id);
+
+create policy "profiles_update_own"
+  on public.profiles for update
+  to authenticated
+  using ((select auth.uid()) = id)
+  with check ((select auth.uid()) = id);
+
+-- Trigger automático para criar o profile ao registrar no Supabase Auth
+create or replace function private.handle_new_auth_user()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_username text;
+begin
+  v_username := lower(trim(coalesce(new.raw_user_meta_data->>'username', '')));
+  if v_username = '' then
+    v_username := lower(regexp_replace(split_part(coalesce(new.email, new.id::text), '@', 1), '[^a-z0-9_-]', '', 'g'));
+  end if;
+
+  insert into public.profiles (id, username)
+  values (new.id, left(v_username, 20));
+
+  return new;
+end;
+$$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created
+  after insert on auth.users
+  for each row execute function private.handle_new_auth_user();
+
+-- 6. Characters: dono real via auth.uid() + RLS completo
+alter table public.characters
+  add column if not exists user_id uuid not null references auth.users(id) on delete cascade;
+
+alter table public.characters
+  alter column owner set not null;
+
+create index if not exists idx_characters_user_id on public.characters(user_id);
+
+alter table public.characters enable row level security;
+
+drop policy if exists "characters_select_own" on public.characters;
+drop policy if exists "characters_insert_own" on public.characters;
+drop policy if exists "characters_update_own" on public.characters;
+drop policy if exists "characters_delete_own" on public.characters;
+
+create policy "characters_select_own"
+  on public.characters for select
+  to authenticated
+  using ((select auth.uid()) = user_id);
+
+create policy "characters_insert_own"
+  on public.characters for insert
+  to authenticated
+  with check ((select auth.uid()) = user_id);
+
+create policy "characters_update_own"
+  on public.characters for update
+  to authenticated
+  using ((select auth.uid()) = user_id)
+  with check ((select auth.uid()) = user_id);
+
+create policy "characters_delete_own"
+  on public.characters for delete
+  to authenticated
+  using ((select auth.uid()) = user_id);
+
+-- 7. Lobbies: remove pw_hash da tabela pública + dono real via owner_user_id
+alter table public.lobbies drop column if exists pw_hash;
+alter table public.lobbies
+  add column if not exists owner_user_id uuid not null references auth.users(id) on delete cascade;
+
+create index if not exists idx_lobbies_owner_user_id on public.lobbies(owner_user_id);
+
+drop policy if exists "Apenas o dono deleta o lobby" on public.lobbies;
+drop policy if exists "Qualquer um pode criar lobby" on public.lobbies;
+drop policy if exists "Visualização seletiva de lobbies" on public.lobbies;
+drop policy if exists "lobbies: criação autenticada" on public.lobbies;
+drop policy if exists "lobbies: deleção apenas pelo dono" on public.lobbies;
+drop policy if exists "lobbies: leitura pública" on public.lobbies;
+
+alter table public.lobbies enable row level security;
+
+create policy "lobbies_select_authenticated"
+  on public.lobbies for select
+  to authenticated
+  using (true);
+
+create policy "lobbies_insert_own"
+  on public.lobbies for insert
+  to authenticated
+  with check ((select auth.uid()) = owner_user_id);
+
+create policy "lobbies_update_own"
+  on public.lobbies for update
+  to authenticated
+  using ((select auth.uid()) = owner_user_id)
+  with check ((select auth.uid()) = owner_user_id);
+
+create policy "lobbies_delete_own"
+  on public.lobbies for delete
+  to authenticated
+  using ((select auth.uid()) = owner_user_id);
+
+-- 8. Segredos de salas privadas fora do schema public (invisível ao cliente)
+create table if not exists private.lobby_secrets (
+  lobby_id text primary key references public.lobbies(id) on delete cascade,
+  pw_hash text not null
+);
+
+alter table private.lobby_secrets enable row level security;
+
+-- RPC segura: cria lobby + salva senha bcrypt em private.lobby_secrets
+create or replace function public.criar_lobby_seguro(
+  p_id text,
+  p_name text,
+  p_is_public boolean,
+  p_password text default null
+)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_username text;
+begin
+  if v_uid is null then
+    raise exception 'Usuário não autenticado';
+  end if;
+
+  select username into v_username
+  from public.profiles
+  where id = v_uid;
+
+  if v_username is null then
+    raise exception 'Perfil não encontrado';
+  end if;
+
+  if length(trim(coalesce(p_name, ''))) < 2 or length(trim(p_name)) > 40 then
+    raise exception 'Nome do lobby inválido';
+  end if;
+
+  insert into public.lobbies (id, name, owner_id, owner_user_id, is_public, created_at)
+  values (
+    p_id,
+    trim(p_name),
+    v_username,
+    v_uid,
+    p_is_public,
+    (extract(epoch from now()) * 1000)::bigint
+  );
+
+  if not p_is_public then
+    if trim(coalesce(p_password, '')) = '' then
+      raise exception 'Salas privadas exigem senha';
+    end if;
+
+    insert into private.lobby_secrets (lobby_id, pw_hash)
+    values (p_id, extensions.crypt(p_password, extensions.gen_salt('bf')));
+  end if;
+end;
+$$;
+
+-- RPC segura: valida senha da sala privada no servidor
+create or replace function public.verificar_senha_lobby(
+  p_lobby_id text,
+  p_password text
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_is_public boolean;
+  v_owner_uid uuid;
+  v_hash text;
+begin
+  if v_uid is null then
+    return false;
+  end if;
+
+  select is_public, owner_user_id
+    into v_is_public, v_owner_uid
+  from public.lobbies
+  where id = p_lobby_id;
+
+  if not found then
+    return false;
+  end if;
+
+  if v_is_public or v_owner_uid = v_uid then
+    return true;
+  end if;
+
+  select pw_hash into v_hash
+  from private.lobby_secrets
+  where lobby_id = p_lobby_id;
+
+  if v_hash is null then
+    return true;
+  end if;
+
+  return extensions.crypt(coalesce(p_password, ''), v_hash) = v_hash;
+end;
+$$;
+
+revoke all on function public.criar_lobby_seguro(text, text, boolean, text) from public, anon;
+revoke all on function public.verificar_senha_lobby(text, text) from public, anon;
+grant execute on function public.criar_lobby_seguro(text, text, boolean, text) to authenticated;
+grant execute on function public.verificar_senha_lobby(text, text) to authenticated;
+
+-- 9. Members: presença autenticada sem spoofing de usuário
+alter table public.members
+  add column if not exists user_id uuid not null references auth.users(id) on delete cascade;
+
+create index if not exists idx_members_user_id  on public.members(user_id);
+create index if not exists idx_members_lobby_id on public.members(lobby_id);
+
+drop policy if exists "Leitura livre de membros na mesa" on public.members;
+drop policy if exists "Usuário gerencia própria presença" on public.members;
+drop policy if exists "members: atualização livre" on public.members;
+drop policy if exists "members: deleção ao sair" on public.members;
+drop policy if exists "members: leitura pública" on public.members;
+drop policy if exists "members: upsert livre (presença online)" on public.members;
+
+alter table public.members enable row level security;
+
+create policy "members_select_authenticated"
+  on public.members for select
+  to authenticated
+  using (true);
+
+create policy "members_insert_own"
+  on public.members for insert
+  to authenticated
+  with check (
+    (select auth.uid()) = user_id
+    and username = (select p.username from public.profiles p where p.id = (select auth.uid()))
+  );
+
+create policy "members_update_own"
+  on public.members for update
+  to authenticated
+  using ((select auth.uid()) = user_id)
+  with check (
+    (select auth.uid()) = user_id
+    and username = (select p.username from public.profiles p where p.id = (select auth.uid()))
+  );
+
+create policy "members_delete_own"
+  on public.members for delete
+  to authenticated
+  using ((select auth.uid()) = user_id);
+
+-- 10. Canvas state: leitura para autenticados, escrita apenas Mestre ativo ou dono da sala
+drop policy if exists "Sincronização livre do Canvas" on public.canvas_state;
+drop policy if exists "canvas_state: atualização livre" on public.canvas_state;
+drop policy if exists "canvas_state: escrita livre" on public.canvas_state;
+drop policy if exists "canvas_state: leitura pública" on public.canvas_state;
+
+alter table public.canvas_state enable row level security;
+
+create policy "canvas_select_authenticated"
+  on public.canvas_state for select
+  to authenticated
+  using (true);
+
+create policy "canvas_insert_gm_or_owner"
+  on public.canvas_state for insert
+  to authenticated
+  with check (
+    exists (
+      select 1 from public.lobbies l
+      where l.id = lobby_id and l.owner_user_id = (select auth.uid())
+    )
+    or exists (
+      select 1 from public.members m
+      where m.lobby_id = canvas_state.lobby_id
+        and m.user_id = (select auth.uid())
+        and m.role = 'mestre'
+    )
+  );
+
+create policy "canvas_update_gm_or_owner"
+  on public.canvas_state for update
+  to authenticated
+  using (
+    exists (
+      select 1 from public.lobbies l
+      where l.id = lobby_id and l.owner_user_id = (select auth.uid())
+    )
+    or exists (
+      select 1 from public.members m
+      where m.lobby_id = canvas_state.lobby_id
+        and m.user_id = (select auth.uid())
+        and m.role = 'mestre'
+    )
+  )
+  with check (
+    exists (
+      select 1 from public.lobbies l
+      where l.id = lobby_id and l.owner_user_id = (select auth.uid())
+    )
+    or exists (
+      select 1 from public.members m
+      where m.lobby_id = canvas_state.lobby_id
+        and m.user_id = (select auth.uid())
+        and m.role = 'mestre'
+    )
+  );
+
+create policy "canvas_delete_gm_or_owner"
+  on public.canvas_state for delete
+  to authenticated
+  using (
+    exists (
+      select 1 from public.lobbies l
+      where l.id = lobby_id and l.owner_user_id = (select auth.uid())
+    )
+    or exists (
+      select 1 from public.members m
+      where m.lobby_id = canvas_state.lobby_id
+        and m.user_id = (select auth.uid())
+        and m.role = 'mestre'
+    )
+  );
+
+-- 11. Storage (canvas_images): leitura pública (para renderizar URLs), escrita só autenticados
+drop policy if exists "Permitir Uploads 1u12pmn_0" on storage.objects;
+drop policy if exists "Permitir Uploads 1u12pmn_1" on storage.objects;
+drop policy if exists "Permitir Uploads 1u12pmn_2" on storage.objects;
+drop policy if exists "canvas_images_select_public" on storage.objects;
+drop policy if exists "canvas_images_insert_auth" on storage.objects;
+drop policy if exists "canvas_images_update_auth" on storage.objects;
+drop policy if exists "canvas_images_delete_auth" on storage.objects;
+
+create policy "canvas_images_select_public"
+  on storage.objects for select
+  to public
+  using (bucket_id = 'canvas_images');
+
+create policy "canvas_images_insert_auth"
+  on storage.objects for insert
+  to authenticated
+  with check (bucket_id = 'canvas_images');
+
+create policy "canvas_images_update_auth"
+  on storage.objects for update
+  to authenticated
+  using (bucket_id = 'canvas_images')
+  with check (bucket_id = 'canvas_images');
+
+create policy "canvas_images_delete_auth"
+  on storage.objects for delete
+  to authenticated
+  using (bucket_id = 'canvas_images');
+
+-- 12. Papel de Administrador (is_admin) protegido contra auto-promoção
+alter table public.profiles
+  add column if not exists is_admin boolean not null default false;
+
+revoke insert, update on public.profiles from authenticated;
+grant insert (id, username) on public.profiles to authenticated;
+grant update (username) on public.profiles to authenticated;
+
+create or replace function private.is_admin()
+returns boolean
+language sql
+security definer
+set search_path = ''
+as $$
+  select exists (
+    select 1
+    from public.profiles
+    where id = (select auth.uid())
+      and is_admin = true
+  );
+$$;
+
+revoke all on function private.is_admin() from public, anon, authenticated;
+grant execute on function private.is_admin() to authenticated;
+
+create or replace function public.verificar_senha_lobby(
+  p_lobby_id text,
+  p_password text
+)
+returns boolean
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  v_uid uuid := auth.uid();
+  v_is_public boolean;
+  v_owner_uid uuid;
+  v_hash text;
+begin
+  if v_uid is null then
+    return false;
+  end if;
+
+  select is_public, owner_user_id
+    into v_is_public, v_owner_uid
+  from public.lobbies
+  where id = p_lobby_id;
+
+  if not found then
+    return false;
+  end if;
+
+  if v_is_public or v_owner_uid = v_uid or private.is_admin() then
+    return true;
+  end if;
+
+  select pw_hash into v_hash
+  from private.lobby_secrets
+  where lobby_id = p_lobby_id;
+
+  if v_hash is null then
+    return true;
+  end if;
+
+  return extensions.crypt(coalesce(p_password, ''), v_hash) = v_hash;
+end;
+$$;
+
+drop policy if exists "lobbies_delete_admin" on public.lobbies;
+create policy "lobbies_delete_admin"
+  on public.lobbies for delete
+  to authenticated
+  using ((select private.is_admin()));
+
+drop policy if exists "members_delete_admin" on public.members;
+create policy "members_delete_admin"
+  on public.members for delete
+  to authenticated
+  using ((select private.is_admin()));
+
+drop policy if exists "canvas_admin_all" on public.canvas_state;
+create policy "canvas_admin_all"
+  on public.canvas_state for all
+  to authenticated
+  using ((select private.is_admin()))
+  with check ((select private.is_admin()));
+
+commit;

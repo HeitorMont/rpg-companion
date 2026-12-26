@@ -1,6 +1,6 @@
 // src/components/RoleSelect.tsx
 import { useState, useEffect } from "react";
-import type { User, Lobby, Character, Member } from "../types";
+import type { User, Lobby, Character, Member, Role, MemberRow } from "../types";
 import { supabase } from "../lib/supabase"; 
 import { I } from "../utils/constants";
 
@@ -10,9 +10,10 @@ interface RoleSelectProps {
 }
 
 export default function RoleSelect({ user, lobby, chars, onJoin, onCreateChar, onBack }: RoleSelectProps) {
-  const isLobbyOwner = lobby.ownerId === user.username;
-  const [role, setRole] = useState<"mestre" | "jogador" | "espectador" | any>("jogador");
+  const isLobbyOwner = lobby.ownerUserId === user.id;
+  const [role, setRole] = useState<Role>("jogador");
   const [selCharId, setSelCharId] = useState(chars[0]?.id || "");
+  const effectiveCharId = selCharId && chars.some(c => c.id === selCharId) ? selCharId : (chars[0]?.id || "");
   const [loading, setLoading] = useState(false);
   const [err, setErr] = useState("");
   const [masterActive, setMasterActive] = useState(false); // 🔮 Sentinela de Mestre Online
@@ -29,7 +30,7 @@ export default function RoleSelect({ user, lobby, chars, onJoin, onCreateChar, o
 
         if (data && data.length > 0) {
           // Filtra se o mestre deu sinal de vida nos últimos 40s e não sou eu mesmo
-          const active = data.some((m: any) => (Date.now() - m.ts < 40000) && m.username !== user.username);
+          const active = (data as MemberRow[]).some((m) => (Date.now() - m.ts < 40000) && m.username !== user.username);
           setMasterActive(active);
           setRole(active ? "jogador" : (isLobbyOwner ? "mestre" : "jogador"));
         } else {
@@ -48,7 +49,7 @@ export default function RoleSelect({ user, lobby, chars, onJoin, onCreateChar, o
       setErr("O Trono do Mestre já está ocupado nesta sessão.");
       return;
     }
-    if (role === "jogador" && !selCharId) {
+    if (role === "jogador" && !effectiveCharId) {
       setErr("Você precisa selecionar ou forjar um personagem para jogar.");
       return;
     }
@@ -59,9 +60,10 @@ export default function RoleSelect({ user, lobby, chars, onJoin, onCreateChar, o
       
       const memberData = {
         lobby_id: lobby.id,
+        user_id: user.id,
         username: user.username,
         role: role,
-        char_id: role === "jogador" ? selCharId : null,
+        char_id: role === "jogador" ? effectiveCharId : null,
         ts: timestamp
       };
 
@@ -75,7 +77,7 @@ export default function RoleSelect({ user, lobby, chars, onJoin, onCreateChar, o
         lobbyId: lobby.id,
         username: user.username,
         role: role,
-        charId: role === "jogador" ? selCharId : null,
+        charId: role === "jogador" ? effectiveCharId : null,
         ts: timestamp
       };
       
@@ -125,7 +127,7 @@ export default function RoleSelect({ user, lobby, chars, onJoin, onCreateChar, o
 
         {role === "mestre" && !isLobbyOwner && (
           <div style={{ background: "#422006", border: "1px solid #f59e0b", borderRadius: "8px", padding: "10px", fontSize: "12px", color: "#f59e0b", lineHeight: "1.5" }}>
-            ⚠️ <strong>Nota de Copiloto:</strong> Você não é o criador original desta sala (`{lobby.ownerId}`). Certifique-se de que possui autorização do dono da mesa para assumir a coroa de Mestre nesta sessão.
+            ⚠️ <strong>Nota de Copiloto:</strong> Você não é o criador original desta sala ({lobby.ownerId}). Certifique-se de que possui autorização do dono da mesa para assumir a coroa de Mestre nesta sessão.
           </div>
         )}
 
@@ -142,7 +144,7 @@ export default function RoleSelect({ user, lobby, chars, onJoin, onCreateChar, o
                 <button onClick={onCreateChar} style={{ background: "#22c55e", color: "#111", border: "none", borderRadius: "6px", padding: "6px 12px", fontSize: "12px", fontWeight: "bold", cursor: "pointer" }}>Forjar Primeiro Herói</button>
               </div>
             ) : (
-              <select style={I} value={selCharId} onChange={e => setSelCharId(e.target.value)}>
+              <select style={I} value={effectiveCharId} onChange={e => setSelCharId(e.target.value)}>
                 {chars.map(c => (
                   <option key={c.id} value={c.id} style={{ background: "#111827" }}>
                     {c.name} (Nv. {c.nivel} - {c.classe || "Sem Classe"})

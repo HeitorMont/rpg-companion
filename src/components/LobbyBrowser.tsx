@@ -6,11 +6,11 @@
 //   - hashPw de lobby ainda usa o legado síncrono (compatibilidade),
 //     mas com validação de entrada antes de qualquer chamada ao banco
 import { useState, useEffect, useCallback, useMemo } from "react";
-import type { User, Lobby, Character } from "../types";
+import type { User, Lobby, Character, LobbyRow, MemberRow } from "../types";
 import { supabase } from "../lib/supabase";
-import { hashPw } from "./LoginScreen"; // hash síncrono para senhas de lobby
 import CharEditor from "./CharEditor";
-import { ATTRS, I, bc } from "../utils/constants";
+import AdminPanel from "./AdminPanel";
+import { ATTRS, I, bc, calcBarPct, getAttrBonus, getHpBarColor, getResourceMeta } from "../utils/constants";
 import { validateLobbyName, isValidLobbyId, sanitize } from "../utils/security";
 
 // ── Tipos ─────────────────────────────────────────────────────────────────────
@@ -47,6 +47,7 @@ const ITEMS_PER_PAGE = 6;
 interface LobbyCardProps {
   l: Lobby;
   isOwner: boolean;
+  canModerate: boolean;
   activity: LobbyActivity;
   joinPw: string;
   onJoinPwChange: (v: string) => void;
@@ -54,7 +55,7 @@ interface LobbyCardProps {
   onDelete: () => void;
 }
 
-function LobbyCard({ l, isOwner, activity, joinPw, onJoinPwChange, onJoin, onDelete }: LobbyCardProps) {
+function LobbyCard({ l, isOwner, canModerate, activity, joinPw, onJoinPwChange, onJoin, onDelete }: LobbyCardProps) {
   const [delConfirm, setDelConfirm] = useState(false);
   const isActive  = activity.total > 0;
   const hasMestre = activity.mestres > 0;
@@ -92,7 +93,7 @@ function LobbyCard({ l, isOwner, activity, joinPw, onJoinPwChange, onJoin, onDel
           <span style={{ fontSize: "10px", padding: "2px 7px", borderRadius: "10px", fontWeight: "bold", background: l.isPublic ? "#14532d" : "#450a0a", color: l.isPublic ? "#4ade80" : "#f87171" }}>
             {l.isPublic ? "🔓 PÚBLICA" : "🔒 PRIVADA"}
           </span>
-          {isOwner && !delConfirm && (
+          {(isOwner || canModerate) && !delConfirm && (
             <button onClick={() => setDelConfirm(true)} style={{ background: "transparent", color: "#475569", border: "none", cursor: "pointer", fontSize: "13px", padding: 0, lineHeight: 1 }}>🗑️</button>
           )}
         </div>
@@ -119,11 +120,11 @@ function LobbyCard({ l, isOwner, activity, joinPw, onJoinPwChange, onJoin, onDel
               )}
               {isActive && <span style={{ marginLeft: "auto", fontSize: "11px", color: "#22c55e", fontWeight: "bold" }}>{activity.total} online</span>}
             </div>
-            {!l.isPublic && !isOwner && (
+            {!l.isPublic && !isOwner && !canModerate && (
               <input type="password" style={{ ...I, padding: "7px 10px", fontSize: "13px", marginBottom: "10px" }} value={joinPw} onChange={e => onJoinPwChange(e.target.value)} placeholder="Senha de acesso" maxLength={72} />
             )}
             <button onClick={onJoin} style={{ width: "100%", background: isOwner ? "rgba(245,158,11,0.1)" : isActive ? "rgba(59,130,246,0.1)" : "#111827", color: isOwner ? "#f59e0b" : isActive ? "#60a5fa" : "#94a3b8", border: `1px solid ${isOwner ? "rgba(245,158,11,0.3)" : isActive ? "rgba(59,130,246,0.3)" : "#334155"}`, borderRadius: "8px", padding: "9px", fontWeight: "bold", cursor: "pointer", fontSize: "13px" }}>
-              {isOwner ? "Iniciar Sessão (Mestre) →" : "Entrar na Mesa →"}
+              {isOwner ? "Iniciar Sessão (Mestre) →" : canModerate && !l.isPublic ? "Entrar como Admin →" : "Entrar na Mesa →"}
             </button>
           </>
         )}
@@ -182,7 +183,7 @@ interface LobbyBrowserProps {
 }
 
 export default function LobbyBrowser({ user, chars, onLogout, onEnterLobby, onSaveChar, onDeleteChar }: LobbyBrowserProps) {
-  const [subTab, setSubTab] = useState<"lobbies" | "chars">("lobbies");
+  const [subTab, setSubTab] = useState<"lobbies" | "chars" | "admin">("lobbies");
   const [lobbies, setLobbies] = useState<Lobby[]>([]);
   const [activityPerLobby, setActivityPerLobby] = useState<Record<string, LobbyActivity>>({});
   const [lastRefresh, setLastRefresh] = useState<Date | null>(null);
@@ -205,34 +206,36 @@ export default function LobbyBrowser({ user, chars, onLogout, onEnterLobby, onSa
   const [showCE, setShowCE]     = useState(false);
   const [delC, setDelC]         = useState<string | null>(null);
 
-  useEffect(() => { setCurrentPage(1); }, [searchQuery, filterType, sortBy]);
-
   // ── Fetch ─────────────────────────────────────────────────────────────────
 
-  const fetchLobbies = useCallback(async () => {
-    try {
-      const { data, error } = await supabase.from("lobbies").select("*").order("created_at", { ascending: false });
-      if (error) throw error;
-      if (!data) return;
+  const loadLobbiesData = useCallback(async () => {
+    const { data, error } = await supabase
+      .from("lobbies")
+      .select("id, name, owner_id, owner_user_id, is_public, created_at")
+      .order("created_at", { ascending: false });
+    if (error) throw error;
+    if (!data) return null;
 
-      const mapped: Lobby[] = data.map((l: any) => ({
-        id: l.id, name: l.name, pwHash: l.pw_hash,
-        ownerId: l.owner_id, isPublic: l.is_public, createdAt: l.created_at,
-      }));
-      setLobbies(mapped);
-      setLastRefresh(new Date());
+    const mapped: Lobby[] = (data as LobbyRow[]).map((l) => ({
+      id: l.id,
+      name: l.name,
+      ownerId: l.owner_id,
+      ownerUserId: l.owner_user_id,
+      isPublic: l.is_public,
+      createdAt: l.created_at,
+    }));
 
-      const ids = mapped.map(l => l.id);
-      if (!ids.length) return;
+    const ids = mapped.map(l => l.id);
+    const grouped: Record<string, LobbyActivity> = {};
 
+    if (ids.length > 0) {
       const cutoff = Date.now() - 40_000;
       const { data: memberData } = await supabase
         .from("members").select("lobby_id, username, role, ts")
         .in("lobby_id", ids).gt("ts", cutoff);
 
       if (memberData) {
-        const grouped: Record<string, LobbyActivity> = {};
-        memberData.forEach((m: any) => {
+        (memberData as MemberRow[]).forEach((m) => {
           if (!grouped[m.lobby_id]) grouped[m.lobby_id] = { total: 0, mestres: 0, jogadores: 0, espectadores: 0, nomes: [] };
           const g = grouped[m.lobby_id];
           g.total++;
@@ -241,26 +244,51 @@ export default function LobbyBrowser({ user, chars, onLogout, onEnterLobby, onSa
           else if (m.role === "espectador")   g.espectadores++;
           g.nomes.push(m.username);
         });
-        setActivityPerLobby(grouped);
       }
-    } catch { console.error("Erro ao buscar lobbies."); }
+    }
+
+    return { mapped, grouped };
   }, []);
 
+  const fetchLobbies = useCallback(async () => {
+    try {
+      const res = await loadLobbiesData();
+      if (!res) return;
+      setLobbies(res.mapped);
+      setActivityPerLobby(res.grouped);
+      setLastRefresh(new Date());
+    } catch {
+      console.error("Erro ao buscar lobbies.");
+    }
+  }, [loadLobbiesData]);
+
   useEffect(() => {
-    fetchLobbies();
-    const iv = setInterval(fetchLobbies, 15_000);
-    return () => clearInterval(iv);
-  }, [fetchLobbies]);
+    let active = true;
+    const sync = async () => {
+      try {
+        const res = await loadLobbiesData();
+        if (!active || !res) return;
+        setLobbies(res.mapped);
+        setActivityPerLobby(res.grouped);
+        setLastRefresh(new Date());
+      } catch {
+        console.error("Erro ao buscar lobbies.");
+      }
+    };
+    void sync();
+    const iv = setInterval(() => { void sync(); }, 15_000);
+    return () => { active = false; clearInterval(iv); };
+  }, [loadLobbiesData]);
 
   // ── Filtro + ordenação ─────────────────────────────────────────────────────
 
   const myLobbies = useMemo(
-    () => lobbies.filter(l => l.ownerId === user.username),
-    [lobbies, user.username]
+    () => lobbies.filter(l => l.ownerUserId === user.id),
+    [lobbies, user.id]
   );
 
   const filteredOtherLobbies = useMemo(() => {
-    let result = lobbies.filter(l => l.ownerId !== user.username);
+    let result = lobbies.filter(l => l.ownerUserId !== user.id);
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase();
       result = result.filter(l => l.name.toLowerCase().includes(q) || l.ownerId.toLowerCase().includes(q));
@@ -272,10 +300,11 @@ export default function LobbyBrowser({ user, chars, onLogout, onEnterLobby, onSa
     if (sortBy === "nome")      result = [...result].sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
     if (sortBy === "recente")   result = [...result].sort((a, b) => b.createdAt - a.createdAt);
     return result;
-  }, [lobbies, user.username, searchQuery, filterType, sortBy, activityPerLobby]);
+  }, [lobbies, user.id, searchQuery, filterType, sortBy, activityPerLobby]);
 
   const totalPages       = Math.ceil(filteredOtherLobbies.length / ITEMS_PER_PAGE);
-  const paginatedLobbies = filteredOtherLobbies.slice((currentPage - 1) * ITEMS_PER_PAGE, currentPage * ITEMS_PER_PAGE);
+  const safePage         = Math.min(currentPage, Math.max(1, totalPages));
+  const paginatedLobbies = filteredOtherLobbies.slice((safePage - 1) * ITEMS_PER_PAGE, safePage * ITEMS_PER_PAGE);
   const totalAtivos      = Object.values(activityPerLobby).reduce((acc, a) => acc + a.total, 0);
 
   // ── Criar lobby ───────────────────────────────────────────────────────────
@@ -293,14 +322,12 @@ export default function LobbyBrowser({ user, chars, onLogout, onEnterLobby, onSa
     const lobbyId = Math.random().toString(36).slice(2) + Date.now().toString(36);
 
     try {
-      const { error } = await supabase.from("lobbies").insert([{
-        id:         lobbyId,
-        name:       sanitize(newLobbyName.trim()), // ✅ sanitize antes de gravar
-        pw_hash:    isPublic ? null : hashPw(newLobbyPw),
-        owner_id:   user.username,
-        is_public:  isPublic,
-        created_at: Date.now(),
-      }]);
+      const { error } = await supabase.rpc("criar_lobby_seguro", {
+        p_id: lobbyId,
+        p_name: sanitize(newLobbyName.trim()),
+        p_is_public: isPublic,
+        p_password: isPublic ? null : newLobbyPw,
+      });
       if (error) throw error;
       setNewLobbyName(""); setNewLobbyPw(""); setIsPublic(true); setShowCreation(false);
       await fetchLobbies();
@@ -333,12 +360,22 @@ export default function LobbyBrowser({ user, chars, onLogout, onEnterLobby, onSa
 
   // ── Entrar no lobby ───────────────────────────────────────────────────────
 
-  const handleJoinLobby = (lob: Lobby) => {
+  const handleJoinLobby = async (lob: Lobby) => {
     setErr("");
-    if (!lob.isPublic && lob.ownerId !== user.username) {
+    if (!lob.isPublic && lob.ownerUserId !== user.id && !user.isAdmin) {
       const inputPw = joinPw[lob.id] || "";
       if (!inputPw) { setErr("Digite a senha para entrar nesta sala."); return; }
-      if (hashPw(inputPw) !== lob.pwHash) { setErr(`Senha incorreta para: ${sanitize(lob.name)}`); return; }
+      try {
+        const { data: ok, error } = await supabase.rpc("verificar_senha_lobby", {
+          p_lobby_id: lob.id,
+          p_password: inputPw,
+        });
+        if (error) throw error;
+        if (!ok) { setErr(`Senha incorreta para: ${sanitize(lob.name)}`); return; }
+      } catch {
+        setErr("Erro ao validar a senha no servidor.");
+        return;
+      }
     }
     onEnterLobby(lob);
   };
@@ -359,7 +396,14 @@ export default function LobbyBrowser({ user, chars, onLogout, onEnterLobby, onSa
       <div style={{ background: "#1e293b", padding: "14px 20px", display: "flex", alignItems: "center", justifyContent: "space-between", borderBottom: "1px solid #334155" }}>
         <div>
           <div style={{ fontSize: "11px", color: "#64748b", fontWeight: "bold", letterSpacing: "0.5px" }}>LOGADO COMO</div>
-          <div style={{ fontWeight: "bold", color: "#f59e0b", fontSize: "16px" }}>🧙‍♂️ {sanitize(user.username)}</div>
+          <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+            <span style={{ fontWeight: "bold", color: "#f59e0b", fontSize: "16px" }}>🧙‍♂️ {sanitize(user.username)}</span>
+            {user.isAdmin && (
+              <span style={{ fontSize: "10px", fontWeight: "bold", padding: "2px 7px", borderRadius: "10px", background: "rgba(168,85,247,0.2)", color: "#c084fc", border: "1px solid rgba(168,85,247,0.45)" }}>
+                🛡️ ADMIN
+              </span>
+            )}
+          </div>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
           {totalAtivos > 0 && (
@@ -375,6 +419,9 @@ export default function LobbyBrowser({ user, chars, onLogout, onEnterLobby, onSa
       <div style={{ display: "flex", background: "#111827", borderBottom: "2px solid #1e293b" }}>
         <button onClick={() => setSubTab("lobbies")} style={{ flex: 1, padding: "14px", background: "none", border: "none", borderBottom: subTab === "lobbies" ? "3px solid #f59e0b" : "3px solid transparent", color: subTab === "lobbies" ? "#f59e0b" : "#64748b", cursor: "pointer", fontWeight: "bold" }}>🌐 Lobbies Ativos</button>
         <button onClick={() => setSubTab("chars")} style={{ flex: 1, padding: "14px", background: "none", border: "none", borderBottom: subTab === "chars" ? "3px solid #f59e0b" : "3px solid transparent", color: subTab === "chars" ? "#f59e0b" : "#64748b", cursor: "pointer", fontWeight: "bold" }}>⚔️ Personagens ({chars.length})</button>
+        {user.isAdmin && (
+          <button onClick={() => setSubTab("admin")} style={{ flex: 1, padding: "14px", background: "none", border: "none", borderBottom: subTab === "admin" ? "3px solid #a855f7" : "3px solid transparent", color: subTab === "admin" ? "#c084fc" : "#64748b", cursor: "pointer", fontWeight: "bold" }}>🛠️ Admin / QA</button>
+        )}
       </div>
 
       <div style={{ maxWidth: "560px", margin: "0 auto", padding: "20px" }}>
@@ -411,7 +458,7 @@ export default function LobbyBrowser({ user, chars, onLogout, onEnterLobby, onSa
                   <span style={{ fontSize: "10px", color: "#475569" }}>{myLobbies.length}</span>
                 </div>
                 {myLobbies.map(l => (
-                  <LobbyCard key={l.id} l={l} isOwner activity={activityPerLobby[l.id] ?? VAZIO} joinPw={joinPw[l.id] || ""} onJoinPwChange={v => setJoinPw(p => ({ ...p, [l.id]: v }))} onJoin={() => handleJoinLobby(l)} onDelete={() => handleDeleteLobby(l.id)} />
+                  <LobbyCard key={l.id} l={l} isOwner canModerate={user.isAdmin} activity={activityPerLobby[l.id] ?? VAZIO} joinPw={joinPw[l.id] || ""} onJoinPwChange={v => setJoinPw(p => ({ ...p, [l.id]: v }))} onJoin={() => void handleJoinLobby(l)} onDelete={() => void handleDeleteLobby(l.id)} />
                 ))}
               </div>
             )}
@@ -419,7 +466,7 @@ export default function LobbyBrowser({ user, chars, onLogout, onEnterLobby, onSa
             <div>
               <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "12px" }}>
                 <span style={{ fontSize: "11px", color: "#64748b", fontWeight: "bold", letterSpacing: "0.8px" }}>MESAS ONLINE</span>
-                {filteredOtherLobbies.length !== lobbies.filter(l => l.ownerId !== user.username).length ? (
+                {filteredOtherLobbies.length !== lobbies.filter(l => l.ownerUserId !== user.id).length ? (
                   <span style={{ fontSize: "10px", color: "#3b82f6" }}>{filteredOtherLobbies.length} resultado{filteredOtherLobbies.length !== 1 ? "s" : ""}</span>
                 ) : (
                   <span style={{ fontSize: "10px", color: "#475569" }}>{filteredOtherLobbies.length}</span>
@@ -434,9 +481,9 @@ export default function LobbyBrowser({ user, chars, onLogout, onEnterLobby, onSa
 
               <div style={{ position: "relative", marginBottom: "10px" }}>
                 <span style={{ position: "absolute", left: "11px", top: "50%", transform: "translateY(-50%)", fontSize: "14px", pointerEvents: "none", color: "#475569" }}>🔍</span>
-                <input type="text" value={searchQuery} onChange={e => setSearchQuery(e.target.value)} placeholder="Buscar por nome ou criador..." style={{ ...I, paddingLeft: "34px", paddingRight: searchQuery ? "34px" : "10px" }} />
+                <input type="text" value={searchQuery} onChange={e => { setSearchQuery(e.target.value); setCurrentPage(1); }} placeholder="Buscar por nome ou criador..." style={{ ...I, paddingLeft: "34px", paddingRight: searchQuery ? "34px" : "10px" }} />
                 {searchQuery && (
-                  <button onClick={() => setSearchQuery("")} style={{ position: "absolute", right: "10px", top: "50%", transform: "translateY(-50%)", background: "transparent", border: "none", cursor: "pointer", color: "#475569", fontSize: "14px", padding: 0, lineHeight: 1 }}>✕</button>
+                  <button onClick={() => { setSearchQuery(""); setCurrentPage(1); }} style={{ position: "absolute", right: "10px", top: "50%", transform: "translateY(-50%)", background: "transparent", border: "none", cursor: "pointer", color: "#475569", fontSize: "14px", padding: 0, lineHeight: 1 }}>✕</button>
                 )}
               </div>
 
@@ -445,13 +492,13 @@ export default function LobbyBrowser({ user, chars, onLogout, onEnterLobby, onSa
                   const labels: Record<FilterType, string> = { todas: "Todas", ativas: "🟢 Ativas", publicas: "🔓 Públicas", privadas: "🔒 Privadas" };
                   const isOn = filterType === f;
                   return (
-                    <button key={f} onClick={() => setFilterType(f)} style={{ padding: "4px 10px", borderRadius: "20px", border: `1px solid ${isOn ? "#f59e0b" : "#334155"}`, background: isOn ? "rgba(245,158,11,0.12)" : "transparent", color: isOn ? "#f59e0b" : "#64748b", fontSize: "11px", fontWeight: isOn ? "bold" : "normal", cursor: "pointer", whiteSpace: "nowrap" as const }}>{labels[f]}</button>
+                    <button key={f} onClick={() => { setFilterType(f); setCurrentPage(1); }} style={{ padding: "4px 10px", borderRadius: "20px", border: `1px solid ${isOn ? "#f59e0b" : "#334155"}`, background: isOn ? "rgba(245,158,11,0.12)" : "transparent", color: isOn ? "#f59e0b" : "#64748b", fontSize: "11px", fontWeight: isOn ? "bold" : "normal", cursor: "pointer", whiteSpace: "nowrap" as const }}>{labels[f]}</button>
                   );
                 })}
                 <div style={{ flex: 1 }} />
                 <div style={{ display: "flex", alignItems: "center", gap: "5px" }}>
                   <span style={{ fontSize: "10px", color: "#475569", whiteSpace: "nowrap" as const }}>ordenar:</span>
-                  <select value={sortBy} onChange={e => setSortBy(e.target.value as SortType)} style={{ background: "#111827", border: "1px solid #334155", borderRadius: "6px", color: "#94a3b8", fontSize: "11px", padding: "4px 6px", cursor: "pointer" }}>
+                  <select value={sortBy} onChange={e => { setSortBy(e.target.value as SortType); setCurrentPage(1); }} style={{ background: "#111827", border: "1px solid #334155", borderRadius: "6px", color: "#94a3b8", fontSize: "11px", padding: "4px 6px", cursor: "pointer" }}>
                     <option value="atividade">Atividade</option>
                     <option value="nome">Nome A–Z</option>
                     <option value="recente">Mais recente</option>
@@ -471,9 +518,9 @@ export default function LobbyBrowser({ user, chars, onLogout, onEnterLobby, onSa
               ) : (
                 <>
                   {paginatedLobbies.map(l => (
-                    <LobbyCard key={l.id} l={l} isOwner={false} activity={activityPerLobby[l.id] ?? VAZIO} joinPw={joinPw[l.id] || ""} onJoinPwChange={v => setJoinPw(p => ({ ...p, [l.id]: v }))} onJoin={() => handleJoinLobby(l)} onDelete={() => handleDeleteLobby(l.id)} />
+                    <LobbyCard key={l.id} l={l} isOwner={false} canModerate={user.isAdmin} activity={activityPerLobby[l.id] ?? VAZIO} joinPw={joinPw[l.id] || ""} onJoinPwChange={v => setJoinPw(p => ({ ...p, [l.id]: v }))} onJoin={() => void handleJoinLobby(l)} onDelete={() => void handleDeleteLobby(l.id)} />
                   ))}
-                  <Pagination currentPage={currentPage} totalPages={totalPages} totalItems={filteredOtherLobbies.length} onPrev={() => setCurrentPage(p => Math.max(1, p - 1))} onNext={() => setCurrentPage(p => Math.min(totalPages, p + 1))} onPage={setCurrentPage} />
+                  <Pagination currentPage={safePage} totalPages={totalPages} totalItems={filteredOtherLobbies.length} onPrev={() => setCurrentPage(p => Math.max(1, p - 1))} onNext={() => setCurrentPage(p => Math.min(totalPages, p + 1))} onPage={setCurrentPage} />
                 </>
               )}
             </div>
@@ -507,20 +554,23 @@ export default function LobbyBrowser({ user, chars, onLogout, onEnterLobby, onSa
                         <div>
                           <div style={{ fontSize: "11px", color: "#94a3b8", marginBottom: "2px" }}>❤️ {c.hp}/{c.hpMax}</div>
                           <div style={{ background: "#0f172a", borderRadius: "4px", height: "5px" }}>
-                            <div style={{ background: c.hp / c.hpMax > .5 ? "#22c55e" : c.hp / c.hpMax > .25 ? "#eab308" : "#ef4444", width: `${Math.min(100, (c.hp / c.hpMax) * 100)}%`, height: "100%", borderRadius: "4px" }} />
+                            <div style={{ background: getHpBarColor(c.hp, c.hpMax), width: `${calcBarPct(c.hp, c.hpMax)}%`, height: "100%", borderRadius: "4px" }} />
                           </div>
                         </div>
-                        {c.vigorMax > 0 && (
-                          <div>
-                            <div style={{ fontSize: "11px", color: "#94a3b8", marginBottom: "2px" }}>⚡ {c.vigor}/{c.vigorMax}</div>
-                            <div style={{ background: "#0f172a", borderRadius: "4px", height: "5px" }}>
-                              <div style={{ background: "#3b82f6", width: `${Math.min(100, (c.vigor / c.vigorMax) * 100)}%`, height: "100%", borderRadius: "4px" }} />
+                        {c.vigorMax > 0 && (() => {
+                          const resMeta = getResourceMeta(c.bonuses);
+                          return (
+                            <div>
+                              <div style={{ fontSize: "11px", color: "#94a3b8", marginBottom: "2px" }}>{resMeta.icon} {c.vigor}/{c.vigorMax}</div>
+                              <div style={{ background: "#0f172a", borderRadius: "4px", height: "5px" }}>
+                                <div style={{ background: resMeta.color, width: `${calcBarPct(c.vigor, c.vigorMax)}%`, height: "100%", borderRadius: "4px" }} />
+                              </div>
                             </div>
-                          </div>
-                        )}
+                          );
+                        })()}
                       </div>
                       <div style={{ display: "flex", gap: "3px", flexWrap: "wrap" }}>
-                        {ATTRS.map(a => { const bv = (c.bonuses as any)[a.key] || 0; return <span key={a.key} style={{ background: "#0f172a", borderRadius: "4px", padding: "2px 5px", fontSize: "10px", color: bc(bv) }}>{a.short}: {bv >= 0 ? "+" : ""}{bv}</span>; })}
+                        {ATTRS.map(a => { const bv = getAttrBonus(c.bonuses, a.key); return <span key={a.key} style={{ background: "#0f172a", borderRadius: "4px", padding: "2px 5px", fontSize: "10px", color: bc(bv) }}>{a.short}: {bv >= 0 ? "+" : ""}{bv}</span>; })}
                       </div>
                     </div>
                     <div style={{ display: "flex", flexDirection: "column", gap: "5px", minWidth: "40px", flexShrink: 0 }}>
@@ -532,6 +582,17 @@ export default function LobbyBrowser({ user, chars, onLogout, onEnterLobby, onSa
               </div>
             ))}
           </div>
+        )}
+
+        {subTab === "admin" && user.isAdmin && (
+          <AdminPanel
+            user={user}
+            lobbies={lobbies}
+            totalOnline={totalAtivos}
+            onEnterLobby={onEnterLobby}
+            onDeleteLobby={handleDeleteLobby}
+            onRefreshLobbies={fetchLobbies}
+          />
         )}
       </div>
     </div>

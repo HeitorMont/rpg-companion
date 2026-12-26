@@ -1,34 +1,54 @@
 // src/App.tsx
 import { supabase } from "./lib/supabase";
-import { useState, useEffect, useCallback } from "react";
-import type { User, Lobby, Character, Member } from "./types";
+import { useState, useEffect, useCallback, lazy, Suspense } from "react";
+import type { User, Lobby, Character, Member, CharacterRow, Bonuses, LobbyRow } from "./types";
 import LoginScreen from "./components/LoginScreen";
-import LobbyBrowser from "./components/LobbyBrowser";
-import RoleSelect from "./components/RoleSelect";
-import GameScreen from "./components/GameScreen";
-import CharEditor from "./components/CharEditor";
-import { isSessionValid } from "./utils/security";
+
+const LobbyBrowser = lazy(() => import("./components/LobbyBrowser"));
+const RoleSelect = lazy(() => import("./components/RoleSelect"));
+const GameScreen = lazy(() => import("./components/GameScreen"));
+const CharEditor = lazy(() => import("./components/CharEditor"));
+
+const DEFAULT_BONUSES: Bonuses = {
+  for: 0, des: 0, con: 0, int: 0, sab: 0, car: 0, sob: 0, sor: 0, fe: 0, resourceName: "Vigor",
+};
+
+const LoadingFallback = () => (
+  <div style={{ minHeight: "100vh", background: "#0f172a", display: "flex", alignItems: "center", justifyContent: "center", color: "#f59e0b", fontSize: "40px" }}>🎲</div>
+);
 
 export default function App() {
-  const [screen, setScreen] = useState("loading");
-  const [user, setUser]     = useState<User | null>(null);
-  const [lobby, setLobby]   = useState<Lobby | null>(null);
+  const [screen, setScreen] = useState<"loading" | "login" | "lobbies" | "role" | "game">("loading");
+  const [user, setUser] = useState<User | null>(null);
+  const [lobby, setLobby] = useState<Lobby | null>(null);
   const [member, setMember] = useState<Member | null>(null);
-  const [chars, setChars]   = useState<Character[]>([]);
+  const [chars, setChars] = useState<Character[]>([]);
   const [creatingChar, setCreatingChar] = useState(false);
 
-  const loadChars = useCallback(async (uname: string, pwHash: string) => {
+  const loadChars = useCallback(async (userId: string) => {
     try {
-      const { data: loaded, error } = await supabase.rpc("buscar_meus_personagens", {
-        p_username: uname,
-        p_pwhash:   pwHash,
-      });
+      const { data: loaded, error } = await supabase
+        .from("characters")
+        .select("*")
+        .eq("user_id", userId)
+        .order("name", { ascending: true });
+
       if (error) throw error;
       if (loaded) {
-        const adaptados = loaded.map((c: any) => ({
-          id: c.id, owner: c.owner, name: c.name, classe: c.classe, raca: c.raca,
-          nivel: c.nivel, hp: c.hp, hpMax: c.hp_max, vigor: c.vigor, vigorMax: c.vigor_max,
-          bonuses: c.bonuses, skills: c.skills, notes: c.notes,
+        const adaptados: Character[] = (loaded as CharacterRow[]).map((c) => ({
+          id: c.id,
+          owner: c.owner,
+          name: c.name,
+          classe: c.classe ?? "",
+          raca: c.raca ?? "",
+          nivel: c.nivel ?? 1,
+          hp: c.hp ?? 10,
+          hpMax: c.hp_max ?? 10,
+          vigor: c.vigor ?? 0,
+          vigorMax: c.vigor_max ?? 0,
+          bonuses: { ...DEFAULT_BONUSES, ...(c.bonuses || {}) },
+          skills: c.skills ?? [],
+          notes: c.notes ?? "",
         }));
         setChars(adaptados);
       } else {
@@ -40,68 +60,128 @@ export default function App() {
     }
   }, []);
 
-  // ── Restauração de sessão ─────────────────────────────────────────────────
+  // ── Restauração de sessão via Supabase Auth ───────────────────────────────
 
   useEffect(() => {
-    (async () => {
+    let active = true;
+
+    const restoreSession = async () => {
       try {
-        const raw = await window.storage.get("rpg_sess");
-        if (raw) {
-          const parsed = JSON.parse(raw.value);
+        // Remove resquício do formato de sessão legado, se existir
+        await window.storage.delete("rpg_sess").catch(() => undefined);
 
-          // ✅ NOVO: verifica expiração antes de restaurar.
-          // Sessões antigas (sem expiresAt) são tratadas como expiradas.
-          if (!isSessionValid(parsed)) {
-            // Limpa sessão expirada silenciosamente e vai para login
-            await window.storage.delete("rpg_sess");
-            await window.storage.delete("rpg_cur");
-            setScreen("login");
-            return;
-          }
+        const { data: authData, error: authErr } = await supabase.auth.getUser();
+        if (!active) return;
 
-          const { username, pwHash } = parsed;
-          if (username && pwHash) {
-            setUser({ username, pwHash, createdAt: 0 });
-            await loadChars(username, pwHash);
-            try {
-              const cr = await window.storage.get("rpg_cur");
-              if (cr) {
-                const cs = JSON.parse(cr.value);
-                const lr = await window.storage.get(`rpg_lob:${cs.lobbyId}`);
-                if (lr) {
-                  setLobby(JSON.parse(lr.value));
-                  setMember(cs);
-                  setScreen("game");
-                  return;
-                }
-              }
-            } catch {}
-            setScreen("lobbies");
-            return;
-          }
+        if (authErr || !authData.user) {
+          setScreen("login");
+          return;
         }
+
+        const authUser = authData.user;
+        const { data: profile } = await supabase
+          .from("profiles")
+          .select("username, is_admin")
+          .eq("id", authUser.id)
+          .maybeSingle();
+
+        if (!active) return;
+
+        const fallbackUsername = (authUser.email || "").split("@")[0] || "aventureiro";
+        const username = profile?.username || fallbackUsername;
+        if (!profile) {
+          await supabase.from("profiles").upsert({ id: authUser.id, username });
+        }
+
+        setUser({ id: authUser.id, username, isAdmin: Boolean(profile?.is_admin) });
+        await loadChars(authUser.id);
+        if (!active) return;
+
+        // Tenta restaurar a sala em que o usuário estava antes do F5
+        try {
+          const cr = await window.storage.get("rpg_cur");
+          if (cr) {
+            const cs = JSON.parse(cr.value) as Member;
+            if (cs.lobbyId && cs.username === username) {
+              const { data: lobData } = await supabase
+                .from("lobbies")
+                .select("id, name, owner_id, owner_user_id, is_public, created_at")
+                .eq("id", cs.lobbyId)
+                .maybeSingle();
+
+              if (active && lobData) {
+                const row = lobData as LobbyRow;
+                setLobby({
+                  id: row.id,
+                  name: row.name,
+                  ownerId: row.owner_id,
+                  ownerUserId: row.owner_user_id,
+                  isPublic: row.is_public,
+                  createdAt: row.created_at,
+                });
+                setMember(cs);
+                setScreen("game");
+                return;
+              }
+            }
+          }
+        } catch (err) {
+          console.warn("Não foi possível restaurar a sala anterior:", err);
+        }
+
+        setScreen("lobbies");
       } catch (e) {
         console.error("Erro na restauração de sessão:", e);
+        if (active) setScreen("login");
       }
-      setScreen("login");
-    })();
+    };
+
+    void restoreSession();
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event) => {
+      if (event === "SIGNED_OUT") {
+        setUser(null);
+        setLobby(null);
+        setMember(null);
+        setChars([]);
+        setScreen("login");
+      }
+    });
+
+    return () => {
+      active = false;
+      subscription.unsubscribe();
+    };
   }, [loadChars]);
+
+  // ── CRUD de Personagens via RLS ───────────────────────────────────────────
 
   const saveChar = useCallback(async (c: Character) => {
     if (!user) return;
     const ch = { ...c, owner: user.username };
-    setChars(p => p.find(x => x.id === ch.id) ? p.map(x => x.id === ch.id ? ch : x) : [...p, ch]);
+    setChars(p => (p.find(x => x.id === ch.id) ? p.map(x => (x.id === ch.id ? ch : x)) : [...p, ch]));
+
     try {
-      const { error } = await supabase.rpc("salvar_meu_personagem", {
-        p_username: user.username, p_pwhash: user.pwHash, p_id: ch.id,
-        p_name: ch.name, p_classe: ch.classe, p_raca: ch.raca, p_nivel: ch.nivel,
-        p_hp: ch.hp, p_hp_max: ch.hpMax, p_vigor: ch.vigor, p_vigor_max: ch.vigorMax,
-        p_bonuses: ch.bonuses, p_skills: ch.skills, p_notes: ch.notes,
+      const { error } = await supabase.from("characters").upsert({
+        id: ch.id,
+        user_id: user.id,
+        owner: user.username,
+        name: ch.name,
+        classe: ch.classe,
+        raca: ch.raca,
+        nivel: ch.nivel,
+        hp: ch.hp,
+        hp_max: ch.hpMax,
+        vigor: ch.vigor,
+        vigor_max: ch.vigorMax,
+        bonuses: ch.bonuses,
+        skills: ch.skills,
+        notes: ch.notes,
       });
       if (error) throw error;
     } catch (e) {
       console.error("Erro ao salvar personagem:", e);
-      if (user) await loadChars(user.username, user.pwHash);
+      await loadChars(user.id);
       alert("⚠️ A conexão falhou. Suas últimas alterações no personagem não foram salvas.");
     }
   }, [user, loadChars]);
@@ -110,70 +190,92 @@ export default function App() {
     if (!user) return;
     setChars(p => p.filter(c => c.id !== id));
     try {
-      const { error } = await supabase.rpc("deletar_meu_personagem", {
-        p_username: user.username, p_pwhash: user.pwHash, p_id: id,
-      });
+      const { error } = await supabase
+        .from("characters")
+        .delete()
+        .eq("id", id)
+        .eq("user_id", user.id);
       if (error) throw error;
     } catch (e) {
       console.error("Erro ao deletar personagem:", e);
-      await loadChars(user.username, user.pwHash);
+      await loadChars(user.id);
       alert("⚠️ Erro de conexão. O personagem não pôde ser apagado do servidor.");
     }
   }, [user, loadChars]);
 
   const logout = useCallback(async () => {
-    try { await window.storage.delete("rpg_sess"); } catch {}
-    if (member && lobby) {
+    if (member && lobby && user) {
       try {
+        await supabase.from("members").delete().eq("lobby_id", lobby.id).eq("user_id", user.id);
         await window.storage.delete(`rpg_lob:${lobby.id}`);
         await window.storage.delete("rpg_cur");
-      } catch {}
+      } catch (err) {
+        console.warn("Erro ao limpar cache da sala:", err);
+      }
     }
-    setUser(null); setLobby(null); setMember(null); setChars([]); setScreen("login");
-  }, [member, lobby]);
+    try {
+      await supabase.auth.signOut();
+    } catch (err) {
+      console.warn("Erro ao encerrar sessão:", err);
+    }
+    setUser(null);
+    setLobby(null);
+    setMember(null);
+    setChars([]);
+    setScreen("login");
+  }, [member, lobby, user]);
 
   // ── Screens ───────────────────────────────────────────────────────────────
 
-  if (screen === "loading") return (
-    <div style={{ minHeight: "100vh", background: "#0f172a", display: "flex", alignItems: "center", justifyContent: "center", color: "#f59e0b", fontSize: "40px" }}>🎲</div>
-  );
+  if (screen === "loading") return <LoadingFallback />;
 
   if (creatingChar) return (
-    <div style={{ background: "#0f172a", minHeight: "100vh", padding: "20px", fontFamily: "'Segoe UI',sans-serif" }}>
-      <button onClick={() => setCreatingChar(false)} style={{ background: "transparent", color: "#64748b", border: "none", cursor: "pointer", marginBottom: "16px", fontSize: "14px" }}>← Voltar</button>
-      <CharEditor char={null} owner={user?.username || ""} onSave={async c => { await saveChar(c); setCreatingChar(false); }} onCancel={() => setCreatingChar(false)} />
-    </div>
+    <Suspense fallback={<LoadingFallback />}>
+      <div style={{ background: "#0f172a", minHeight: "100vh", padding: "20px", fontFamily: "'Segoe UI',sans-serif" }}>
+        <button onClick={() => setCreatingChar(false)} style={{ background: "transparent", color: "#64748b", border: "none", cursor: "pointer", marginBottom: "16px", fontSize: "14px" }}>← Voltar</button>
+        <CharEditor char={null} owner={user?.username || ""} onSave={async c => { await saveChar(c); setCreatingChar(false); }} onCancel={() => setCreatingChar(false)} />
+      </div>
+    </Suspense>
   );
 
   if (screen === "login") return (
     <LoginScreen onLogin={async u => {
       setUser(u);
-      await loadChars(u.username, u.pwHash);
+      await loadChars(u.id);
       setScreen("lobbies");
     }} />
   );
 
   if (screen === "lobbies" && user) return (
-    <LobbyBrowser user={user} chars={chars} onEnterLobby={l => { setLobby(l); setScreen("role"); }} onLogout={logout} onSaveChar={saveChar} onDeleteChar={deleteChar} />
+    <Suspense fallback={<LoadingFallback />}>
+      <LobbyBrowser user={user} chars={chars} onEnterLobby={l => { setLobby(l); setScreen("role"); }} onLogout={logout} onSaveChar={saveChar} onDeleteChar={deleteChar} />
+    </Suspense>
   );
 
   if (screen === "role" && user && lobby) return (
-    <RoleSelect user={user} lobby={lobby} chars={chars} onJoin={m => { setMember(m); setScreen("game"); }} onCreateChar={() => setCreatingChar(true)} onBack={() => setScreen("lobbies")} />
+    <Suspense fallback={<LoadingFallback />}>
+      <RoleSelect user={user} lobby={lobby} chars={chars} onJoin={m => { setMember(m); setScreen("game"); }} onCreateChar={() => setCreatingChar(true)} onBack={() => setScreen("lobbies")} />
+    </Suspense>
   );
 
   if (screen === "game" && user && lobby && member) return (
-    <GameScreen
-      user={user} lobby={lobby} member={member} chars={chars}
-      onLeave={async () => {
-        try {
-          await supabase.from("members").delete().eq("lobby_id", lobby.id).eq("username", user.username);
-          await window.storage.delete(`rpg_lob:${lobby.id}`);
-          await window.storage.delete("rpg_cur");
-        } catch {}
-        setMember(null); setScreen("lobbies");
-      }}
-      onSaveChar={saveChar} onDeleteChar={deleteChar} onUpdateMember={setMember}
-    />
+    <Suspense fallback={<LoadingFallback />}>
+      <GameScreen
+        user={user} lobby={lobby} member={member} chars={chars}
+        onLeave={async () => {
+          try {
+            await supabase.from("members").delete().eq("lobby_id", lobby.id).eq("user_id", user.id);
+            await window.storage.delete(`rpg_lob:${lobby.id}`);
+            await window.storage.delete("rpg_cur");
+          } catch (err) {
+            console.warn("Erro ao sair da sala:", err);
+          }
+          setMember(null);
+          setScreen("lobbies");
+        }}
+        onSaveChar={saveChar} onDeleteChar={deleteChar} onUpdateMember={setMember}
+      />
+    </Suspense>
   );
 
   return null;

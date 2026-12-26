@@ -1,9 +1,22 @@
 // src/types/index.ts
 
+export type AttrKey = "for" | "des" | "con" | "int" | "sab" | "car" | "sob" | "sor" | "fe";
+
+export type ResourceName = "Vigor" | "Mana";
+
+export type Role = "mestre" | "jogador" | "espectador";
+
+export type CanvasTool = "pan" | "select" | "pen" | "eraser" | "ping";
+
 export interface User {
+  id: string;
   username: string;
-  pwHash: string;
-  createdAt: number;
+  isAdmin: boolean;
+}
+
+export interface AdminFeatureFlags {
+  canvasTelemetry: boolean;
+  qaSimulator: boolean;
 }
 
 export interface Skill {
@@ -26,7 +39,7 @@ export interface Bonuses {
   sob: number;
   sor: number;
   fe: number;
-  [key: string]: number; // Permite acessar atributos dinamicamente
+  resourceName?: ResourceName;
 }
 
 export interface Character {
@@ -48,15 +61,15 @@ export interface Character {
 export interface Lobby {
   id: string;
   name: string;
-  pwHash: string | null;
   ownerId: string;
+  ownerUserId: string;
   isPublic: boolean;
   createdAt: number;
 }
 
 export interface Member {
   username: string;
-  role: "mestre" | "jogador" | "espectador" | string;
+  role: Role;
   charId: string | null;
   lobbyId: string;
   ts: number;
@@ -83,4 +96,88 @@ export interface Linha {
   color: string;
   brush: number;
   points: Point[];
+}
+
+export interface PingObj {
+  id: string;
+  x: number;
+  y: number;
+  color: string;
+  ts: number;
+}
+
+export interface SelectionBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface RollRecord {
+  id: number;
+  label: string;
+  res: number[];
+  mb: number;
+  ab: number;
+  fb: number;
+  bpd: number;
+  tb: number;
+  num: number;
+  total: number;
+  attrL: string | null;
+  isCrit: boolean;
+  isFail: boolean;
+  time: string;
+}
+
+export interface RollBroadcast {
+  id: number;
+  charName: string;
+  dice: string;
+  res: number[];
+  attr: string;
+  total: number;
+  bpd: number;
+  fb: number;
+  isCrit: boolean;
+  isCritFail: boolean;
+  isSecret: boolean;
+}
+
+// ── Linhas retornadas pelo Supabase ──────────────────────────────────────────
+
+export interface CharacterRow {
+  id: string;
+  user_id?: string;
+  owner: string;
+  name: string;
+  classe: string;
+  raca: string;
+  nivel: number;
+  hp: number;
+  hp_max: number;
+  vigor: number;
+  vigor_max: number;
+  bonuses: Bonuses | null;
+  skills: Skill[] | null;
+  notes: string | null;
+}
+
+export interface LobbyRow {
+  id: string;
+  name: string;
+  owner_id: string;
+  owner_user_id: string;
+  is_public: boolean;
+  created_at: number;
+}
+
+export interface MemberRow {
+  lobby_id: string;
+  user_id?: string;
+  username: string;
+  role: string;
+  char_id?: string | null;
+  ts: number;
+  color?: string | null;
 }
