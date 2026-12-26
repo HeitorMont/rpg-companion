@@ -95,6 +95,7 @@ export interface Lobby {
   systemName?: string;
   description?: string;
   allowSpectatorChat?: boolean;
+  showNpcHp?: boolean;
 }
 
 export interface Member {
@@ -270,6 +271,7 @@ export interface LobbyRow {
   system_name?: string | null;
   description?: string | null;
   allow_spectator_chat?: boolean | null;
+  show_npc_hp?: boolean | null;
 }
 
 export interface MemberRow {

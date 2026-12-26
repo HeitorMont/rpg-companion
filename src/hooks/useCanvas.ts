@@ -66,6 +66,7 @@ export function useCanvas(
   lobbyId: string,
   isMestre: boolean,
   isEsp: boolean,
+  showNpcHp: boolean,
   username: string,
   isCanvasVisible: boolean,
   refs: CanvasDomRefs,
@@ -229,6 +230,7 @@ export function useCanvas(
         ruler: rulerRef.current,
         pings: pingsRef.current,
         isMestre,
+        showNpcHp,
         tool: toolRef.current,
         selImg: selImgRef.current,
         selBox: selBoxRef.current,
@@ -238,7 +240,7 @@ export function useCanvas(
     };
 
     redraw();
-  }, [bgRef, drawRef, fgRef, isMestre]);
+  }, [bgRef, drawRef, fgRef, isMestre, showNpcHp]);
 
   useEffect(() => {
     renderizarTelaCompleta();

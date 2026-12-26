@@ -94,6 +94,7 @@ export interface CanvasRenderParams {
   ruler: RulerMeasurement | null;
   pings: PingObj[];
   isMestre: boolean;
+  showNpcHp: boolean;
   tool: CanvasTool;
   selImg: string[];
   selBox: SelectionBox | null;
@@ -169,6 +170,7 @@ export function renderCanvasFrame({
   ruler,
   pings,
   isMestre,
+  showNpcHp,
   tool,
   selImg,
   selBox,
@@ -277,9 +279,15 @@ export function renderCanvasFrame({
       fgCtx.restore();
     }
 
-    // Barra de HP do token
-    if (typeof img.hpMax === "number" && img.hpMax > 0 && typeof img.hp === "number") {
-      const ratio = Math.max(0, Math.min(1, img.hp / img.hpMax));
+    // Barra de HP do token (Mestre sempre vê; jogadores veem tokens de jogadores ou se showNpcHp estiver ativo)
+    const canShowHpBar =
+      (isMestre || Boolean(img.ownerUsername) || showNpcHp) &&
+      typeof img.hpMax === "number" &&
+      img.hpMax > 0 &&
+      typeof img.hp === "number";
+
+    if (canShowHpBar) {
+      const ratio = Math.max(0, Math.min(1, img.hp! / img.hpMax!));
       const barH = Math.max(6, 7 / zoom);
       const barY = img.y + img.h + 3 / zoom;
       fgCtx.save();
@@ -303,8 +311,7 @@ export function renderCanvasFrame({
       const padX = 7 / zoom;
       const pillH = fontSize + 6 / zoom;
       const pillW = textW + padX * 2;
-      const hasHpBar = typeof img.hpMax === "number" && img.hpMax > 0 && typeof img.hp === "number";
-      const extraY = hasHpBar ? Math.max(10, 12 / zoom) : 4 / zoom;
+      const extraY = canShowHpBar ? Math.max(10, 12 / zoom) : 4 / zoom;
       const pillX = img.x + (img.w - pillW) / 2;
       const pillY = img.y + img.h + extraY;
 

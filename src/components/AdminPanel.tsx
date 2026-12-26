@@ -41,6 +41,7 @@ export default function AdminPanel({
   const [diagnostics, setDiagnostics] = useState<DiagnosticCheck[]>([]);
   const [runningDiag, setRunningDiag] = useState(false);
   const [cleanupMsg, setCleanupMsg] = useState("");
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
   const [flags, setFlags] = useState<AdminFeatureFlags>(() => loadAdminFlags());
 
   const fetchProfiles = useCallback(async () => {
@@ -160,6 +161,7 @@ export default function AdminPanel({
   const clearLocalTestCache = () => {
     sessionStorage.clear();
     localStorage.removeItem("rpg_cur");
+    localStorage.removeItem("rpg_last_lobby");
     setCleanupMsg("✅ Cache local de dados e sala anterior limpo.");
   };
 
@@ -274,12 +276,34 @@ export default function AdminPanel({
                 </div>
                 <div style={{ fontSize: "11px", color: "#64748b" }}>por {sanitize(l.ownerId)}</div>
               </div>
-              <button onClick={() => onEnterLobby(l)} style={{ background: "#1e3a5f", color: "#60a5fa", border: "none", borderRadius: "6px", padding: "5px 10px", fontSize: "11px", fontWeight: "bold", cursor: "pointer" }}>
-                Entrar
-              </button>
-              <button onClick={() => void onDeleteLobby(l.id)} style={{ background: "#1c0a0a", color: "#ef4444", border: "1px solid #ef444444", borderRadius: "6px", padding: "5px 8px", fontSize: "11px", fontWeight: "bold", cursor: "pointer" }}>
-                🗑️
-              </button>
+              {confirmDeleteId === l.id ? (
+                <>
+                  <button
+                    onClick={async () => {
+                      setConfirmDeleteId(null);
+                      await onDeleteLobby(l.id);
+                    }}
+                    style={{ background: "#ef4444", color: "#fff", border: "none", borderRadius: "6px", padding: "5px 9px", fontSize: "11px", fontWeight: "bold", cursor: "pointer" }}
+                  >
+                    Sim
+                  </button>
+                  <button
+                    onClick={() => setConfirmDeleteId(null)}
+                    style={{ background: "#334155", color: "#e2e8f0", border: "none", borderRadius: "6px", padding: "5px 9px", fontSize: "11px", cursor: "pointer" }}
+                  >
+                    Não
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button onClick={() => onEnterLobby(l)} style={{ background: "#1e3a5f", color: "#60a5fa", border: "none", borderRadius: "6px", padding: "5px 10px", fontSize: "11px", fontWeight: "bold", cursor: "pointer" }}>
+                    Entrar
+                  </button>
+                  <button onClick={() => setConfirmDeleteId(l.id)} title="Apagar mesa" style={{ background: "#1c0a0a", color: "#ef4444", border: "1px solid #ef444444", borderRadius: "6px", padding: "5px 8px", fontSize: "11px", fontWeight: "bold", cursor: "pointer" }}>
+                    🗑️
+                  </button>
+                </>
+              )}
             </div>
           ))
         )}

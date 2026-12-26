@@ -11,7 +11,7 @@ interface FaqItem {
 const COMMANDS: ReadonlyArray<{ cmd: string; example: string; desc: string }> = [
   { cmd: "/r <fórmula> [rótulo]", example: "/r 2d6+4 Espada Longa", desc: "Rola qualquer fórmula de dados direto do chat e registra no log da mesa." },
   { cmd: "/r d20+5 Percepção", example: "/r 1d20+5 Percepção", desc: "Aceita múltiplos dados (ex: /r 2d6+1d4+2) e detecta crítico/falha no 1d20." },
-  { cmd: "/w <usuário> <texto>", example: "/w mestre achei uma passagem secreta", desc: "Envia um sussurro privado visível apenas para você, o destinatário e o Mestre." },
+  { cmd: "/w <usuário ou herói> <texto>", example: "/w mestre achei uma passagem secreta", desc: "Envia um sussurro privado visível apenas para você, o destinatário (por @usuário ou nome do personagem) e o Mestre." },
   { cmd: "Mensagem normal", example: "Abro a porta lentamente com a tocha...", desc: "Fala no chat da mesa com o nome do seu personagem ativo (ou Mestre)." },
 ];
 
@@ -29,8 +29,8 @@ const CANVAS_TOOLS: ReadonlyArray<{ icon: string; name: string; who: string; des
   { icon: "✋", name: "Arrastar Mapa", who: "Todos", desc: "Move a câmera pelo tabuleiro 2000×2000." },
   { icon: "🖱️", name: "Selecionar / Mover", who: "Mestre + Jogador*", desc: "Mestre move qualquer item; jogador move apenas tokens vinculados ao seu usuário quando 🏃 estiver ativo." },
   { icon: "📍", name: "Ping", who: "Jogadores", desc: "Marca um ponto animado colorido no mapa com som para chamar atenção do grupo." },
-  { icon: "📐", name: "Régua", who: "Todos", desc: "Arraste entre dois pontos para medir distância em quadrados (100px) e metros (1,5m/sq)." },
-  { icon: "⭕", name: "Área de Magia", who: "Todos", desc: "Arraste do centro para medir o raio de magias em área (ex: Bola de Fogo)." },
+  { icon: "📐", name: "Régua", who: "Mestre + Jogador", desc: "Arraste entre dois pontos para medir distância em quadrados (100px) e metros (1,5m/sq)." },
+  { icon: "⭕", name: "Área de Magia", who: "Mestre + Jogador", desc: "Arraste do centro para medir o raio de magias em área (ex: Bola de Fogo)." },
   { icon: "✏️ / ⬜", name: "Caneta & Borracha", who: "Mestre", desc: "Desenhe paredes, trilhas e anotações sobre o mapa com cor e espessura ajustáveis." },
   { icon: "▦ / 🧲", name: "Grade & Imã (Snap)", who: "Mestre", desc: "Exibe a grade tática e encaixa tokens automaticamente ao arrastar." },
   { icon: "🔒", name: "Travar Fundo", who: "Mestre", desc: "Impede arrastar ou selecionar a imagem de fundo do mapa sem querer." },
@@ -48,7 +48,7 @@ const FAQS: ReadonlyArray<FaqItem> = [
   {
     category: "inicio",
     q: "Como funcionam os papéis Mestre, Jogador e Espectador?",
-    a: "Só existe 1 Mestre ativo por sala: ele controla o mapa, névoa, iniciativa, clima, handouts e vê o painel '📜 Grupo' + rolagens secretas. Jogadores escolhem uma ficha para jogar e rolar dados. Espectadores acompanham o mapa, combate e chat sem interferir. Você pode trocar de papel a qualquer momento na aba '👥 Sessão'.",
+    a: "Apenas o dono da mesa (ou um Administrador) pode assumir como Mestre (1 por sala): ele controla mapa, névoa, iniciativa, clima, handouts, vê o painel '📜 Grupo' e escolhe em '👥 Sessão' se espectadores podem falar no chat e se a vida de NPCs fica visível. Jogadores usam sua ficha para rolar dados, editar o diário e mover seu token. Espectadores acompanham em modo somente leitura (e só falam no chat se o Mestre liberar).",
   },
   {
     category: "chat",
@@ -58,7 +58,7 @@ const FAQS: ReadonlyArray<FaqItem> = [
   {
     category: "chat",
     q: "O que é a Rolagem Secreta (Escudo do Mestre)?",
-    a: "Marcando '🕵️ Rolagem Secreta', o resultado fica protegido no servidor (RLS) e só aparece no histórico do Mestre — ideal para testes ocultos de percepção, furtividade ou ataques de inimigos.",
+    a: "Marcando '🕵️ Rolagem Secreta', o resultado fica protegido no servidor (RLS) e aparece apenas para quem rolou e para o Mestre da sala — ideal para testes ocultos de percepção, furtividade ou ataques de inimigos.",
   },
   {
     category: "mapa",
@@ -67,13 +67,13 @@ const FAQS: ReadonlyArray<FaqItem> = [
   },
   {
     category: "combate",
-    q: "Como usar o Rastreador de Iniciativa e HP secreto de monstros?",
-    a: "Na aba '⚔️ Combate', o Mestre pode clicar em '👥 Importar Grupo' para trazer todos os jogadores online automaticamente (ou cada jogador clica em '🎲 Rolar Iniciativa') e adicionar NPCs/monstros marcando 'NPC/Monstro' + HP. A barra de HP dos NPCs só aparece para o Mestre.",
+    q: "Como usar o Rastreador de Iniciativa e vida de monstros?",
+    a: "Na aba '⚔️ Combate', o Mestre pode clicar em '👥 Importar Grupo' para trazer todos os jogadores online automaticamente (ou cada jogador clica em '🎲 Rolar Iniciativa') e adicionar NPCs/monstros marcando 'NPC/Monstro' + HP. Por padrão a vida de NPCs fica oculta no Mapa e no Combate, mas o Mestre pode torná-la visível em '👥 Sessão → Permissões da Mesa'.",
   },
   {
     category: "conta",
     q: "Meus dados ficam salvos se eu fechar o navegador ou der F5?",
-    a: "Sim! Sua sessão (Supabase Auth), fichas, inventário, mesas, estado do mapa, névoa, diário da campanha, notas secretas do Mestre, iniciativa e as últimas 30 rolagens ficam salvos no banco em nuvem.",
+    a: "Sim! Sua sessão (Supabase Auth), fichas, inventário, mesas, estado do mapa, névoa, diário da campanha, notas secretas do Mestre, iniciativa, rolagens, chat e sussurros ficam salvos no banco em nuvem.",
   },
   {
     category: "conta",

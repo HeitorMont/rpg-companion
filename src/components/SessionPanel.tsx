@@ -12,7 +12,9 @@ interface SessionPanelProps {
   members: Member[];
   isAnotherMasterActive: boolean;
   allowSpectatorChat: boolean;
+  showNpcHp: boolean;
   onToggleSpectatorChat?: (allowed: boolean) => void;
+  onToggleNpcHp?: (visible: boolean) => void;
   onSwitchRole: (newRole: "mestre" | "jogador" | "espectador", chosenCharId: string | null) => Promise<void> | void;
   onLeave: () => void;
 }
@@ -25,7 +27,9 @@ const SessionPanel = memo(function SessionPanel({
   members,
   isAnotherMasterActive,
   allowSpectatorChat,
+  showNpcHp,
   onToggleSpectatorChat,
+  onToggleNpcHp,
   onSwitchRole,
   onLeave,
 }: SessionPanelProps) {
@@ -62,24 +66,43 @@ const SessionPanel = memo(function SessionPanel({
         )}
       </div>
 
-      {member.role === "mestre" && onToggleSpectatorChat && (
+      {member.role === "mestre" && (onToggleSpectatorChat || onToggleNpcHp) && (
         <div style={{ background: "#1e293b", borderRadius: "12px", padding: "14px", marginBottom: "14px", border: "1px solid #334155", display: "grid", gap: "8px" }}>
           <div style={{ color: "#f59e0b", fontSize: "11px", fontWeight: "bold", letterSpacing: "0.4px" }}>🎛️ PERMISSÕES DA MESA</div>
-          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", background: "#0f172a", padding: "10px 12px", borderRadius: "8px" }}>
-            <div>
-              <div style={{ fontSize: "13px", fontWeight: "bold", color: "#e2e8f0" }}>👁️ Chat de Espectadores</div>
-              <div style={{ fontSize: "11px", color: "#64748b" }}>
-                {allowSpectatorChat ? "Espectadores podem enviar mensagens de texto (sem /r ou /w)" : "Espectadores ficam em modo silencioso (somente leitura)"}
+          {onToggleNpcHp && (
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", background: "#0f172a", padding: "10px 12px", borderRadius: "8px" }}>
+              <div>
+                <div style={{ fontSize: "13px", fontWeight: "bold", color: "#e2e8f0" }}>❤️ Vida de NPCs / Monstros</div>
+                <div style={{ fontSize: "11px", color: "#64748b" }}>
+                  {showNpcHp ? "Jogadores veem a vida de NPCs no Mapa e na aba Combate" : "Apenas o Mestre vê a vida de NPCs no Mapa e no Combate"}
+                </div>
               </div>
+              <button
+                type="button"
+                onClick={() => onToggleNpcHp(!showNpcHp)}
+                style={{ background: showNpcHp ? "#22c55e" : "#334155", color: showNpcHp ? "#111" : "#cbd5e1", border: "none", borderRadius: "14px", padding: "5px 12px", fontSize: "11px", fontWeight: "bold", cursor: "pointer", flexShrink: 0 }}
+              >
+                {showNpcHp ? "VISÍVEL" : "OCULTA"}
+              </button>
             </div>
-            <button
-              type="button"
-              onClick={() => onToggleSpectatorChat(!allowSpectatorChat)}
-              style={{ background: allowSpectatorChat ? "#22c55e" : "#334155", color: allowSpectatorChat ? "#111" : "#cbd5e1", border: "none", borderRadius: "14px", padding: "5px 12px", fontSize: "11px", fontWeight: "bold", cursor: "pointer", flexShrink: 0 }}
-            >
-              {allowSpectatorChat ? "LIBERADO" : "SILENCIADO"}
-            </button>
-          </div>
+          )}
+          {onToggleSpectatorChat && (
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "10px", background: "#0f172a", padding: "10px 12px", borderRadius: "8px" }}>
+              <div>
+                <div style={{ fontSize: "13px", fontWeight: "bold", color: "#e2e8f0" }}>👁️ Chat de Espectadores</div>
+                <div style={{ fontSize: "11px", color: "#64748b" }}>
+                  {allowSpectatorChat ? "Espectadores podem enviar mensagens de texto (sem /r ou /w)" : "Espectadores ficam em modo silencioso (somente leitura)"}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => onToggleSpectatorChat(!allowSpectatorChat)}
+                style={{ background: allowSpectatorChat ? "#22c55e" : "#334155", color: allowSpectatorChat ? "#111" : "#cbd5e1", border: "none", borderRadius: "14px", padding: "5px 12px", fontSize: "11px", fontWeight: "bold", cursor: "pointer", flexShrink: 0 }}
+              >
+                {allowSpectatorChat ? "LIBERADO" : "SILENCIADO"}
+              </button>
+            </div>
+          )}
         </div>
       )}
 

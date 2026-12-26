@@ -15,6 +15,7 @@ interface CombatTrackerProps {
   onSendPlayerInit: (payload: PlayerInitPayload) => void;
   isMestre: boolean;
   isEsp?: boolean;
+  showNpcHp?: boolean;
   username: string;
   activeChar: Character | null | undefined;
   members: Member[];
@@ -27,6 +28,7 @@ const CombatTracker = memo(function CombatTracker({
   onSendPlayerInit,
   isMestre,
   isEsp = false,
+  showNpcHp = false,
   username,
   activeChar,
   members,
@@ -285,7 +287,7 @@ const CombatTracker = memo(function CombatTracker({
         ) : (
           combat.entries.map((entry, idx) => {
             const isCurrent = combat.active && idx === combat.turnIndex;
-            const showNpcHp = isMestre && entry.isNpc && typeof entry.hp === "number" && typeof entry.hpMax === "number" && entry.hpMax > 0;
+            const showNpcHpBar = (isMestre || showNpcHp) && entry.isNpc && typeof entry.hp === "number" && typeof entry.hpMax === "number" && entry.hpMax > 0;
 
             return (
               <div
@@ -326,19 +328,21 @@ const CombatTracker = memo(function CombatTracker({
                   )}
                 </div>
 
-                {showNpcHp && (
+                {showNpcHpBar && (
                   <div style={{ background: "#0f172a", borderRadius: "8px", padding: "6px 8px" }}>
                     <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: "4px" }}>
                       <span style={{ fontSize: "11px", color: "#f87171", fontWeight: "bold" }}>
-                        🕵️ HP Secreto: {entry.hp}/{entry.hpMax}
+                        {showNpcHp ? `❤️ HP: ${entry.hp}/${entry.hpMax}` : `🕵️ HP Secreto: ${entry.hp}/${entry.hpMax}`}
                       </span>
-                      <div style={{ display: "flex", gap: "3px" }}>
-                        {[-5, -1, 1, 5].map(d => (
-                          <button key={d} type="button" onClick={() => updateNpcHp(entry.id, d)} style={{ background: "#1e293b", border: "1px solid #334155", color: d < 0 ? "#f87171" : "#4ade80", borderRadius: "4px", padding: "1px 6px", fontSize: "10px", fontWeight: "bold", cursor: "pointer" }}>
-                            {d > 0 ? `+${d}` : d}
-                          </button>
-                        ))}
-                      </div>
+                      {isMestre && (
+                        <div style={{ display: "flex", gap: "3px" }}>
+                          {[-5, -1, 1, 5].map(d => (
+                            <button key={d} type="button" onClick={() => updateNpcHp(entry.id, d)} style={{ background: "#1e293b", border: "1px solid #334155", color: d < 0 ? "#f87171" : "#4ade80", borderRadius: "4px", padding: "1px 6px", fontSize: "10px", fontWeight: "bold", cursor: "pointer" }}>
+                              {d > 0 ? `+${d}` : d}
+                            </button>
+                          ))}
+                        </div>
+                      )}
                     </div>
                     <div style={{ background: "#1e293b", borderRadius: "4px", height: "5px" }}>
                       <div style={{ background: getHpBarColor(entry.hp!, entry.hpMax!), width: `${calcBarPct(entry.hp!, entry.hpMax!)}%`, height: "100%", borderRadius: "4px" }} />

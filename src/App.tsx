@@ -114,7 +114,7 @@ export default function App() {
           window.history.replaceState({}, "", window.location.pathname);
           const { data: invData } = await supabase
             .from("lobbies")
-            .select("id, name, owner_id, owner_user_id, is_public, created_at, system_name, description, allow_spectator_chat")
+            .select("id, name, owner_id, owner_user_id, is_public, created_at, system_name, description, allow_spectator_chat, show_npc_hp")
             .eq("id", inviteLobbyId)
             .maybeSingle();
           if (active && invData) {
@@ -130,6 +130,7 @@ export default function App() {
                 systemName: row.system_name || "Sistema Próprio",
                 description: row.description || "",
                 allowSpectatorChat: Boolean(row.allow_spectator_chat),
+                showNpcHp: Boolean(row.show_npc_hp),
               });
               setScreen("role");
               return;
@@ -146,7 +147,7 @@ export default function App() {
             if (cs.lobbyId && cs.username === username) {
               const { data: lobData } = await supabase
                 .from("lobbies")
-                .select("id, name, owner_id, owner_user_id, is_public, created_at, system_name, description, allow_spectator_chat")
+                .select("id, name, owner_id, owner_user_id, is_public, created_at, system_name, description, allow_spectator_chat, show_npc_hp")
                 .eq("id", cs.lobbyId)
                 .maybeSingle();
 
@@ -177,6 +178,7 @@ export default function App() {
                     systemName: row.system_name || "Sistema Próprio",
                     description: row.description || "",
                     allowSpectatorChat: Boolean(row.allow_spectator_chat),
+                    showNpcHp: Boolean(row.show_npc_hp),
                   };
                   setLobby(restoredLobby);
                   // Impede restauração forjada como Mestre para quem não é dono nem admin
@@ -319,7 +321,7 @@ export default function App() {
         window.history.replaceState({}, "", window.location.pathname);
         const { data: invData } = await supabase
           .from("lobbies")
-          .select("id, name, owner_id, owner_user_id, is_public, created_at, system_name, description, allow_spectator_chat")
+          .select("id, name, owner_id, owner_user_id, is_public, created_at, system_name, description, allow_spectator_chat, show_npc_hp")
           .eq("id", inviteLobbyId)
           .maybeSingle();
         if (invData) {
@@ -335,6 +337,7 @@ export default function App() {
               systemName: row.system_name || "Sistema Próprio",
               description: row.description || "",
               allowSpectatorChat: Boolean(row.allow_spectator_chat),
+              showNpcHp: Boolean(row.show_npc_hp),
             });
             setScreen("role");
             return;

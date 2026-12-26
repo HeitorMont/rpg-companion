@@ -418,6 +418,7 @@ export default function GameScreen({
   const [soundOn, setSoundOn] = useState(() => isSoundEnabled());
   const [scene, setScene] = useState<SceneState>(DEFAULT_SCENE);
   const [allowSpectatorChat, setAllowSpectatorChat] = useState<boolean>(Boolean(lobby.allowSpectatorChat));
+  const [showNpcHp, setShowNpcHp] = useState<boolean>(Boolean(lobby.showNpcHp));
   const [activeHandout, setActiveHandout] = useState<HandoutPayload | null>(null);
 
   const sceneChanRef = useRef<RealtimeChannel | null>(null);
@@ -442,13 +443,18 @@ export default function GameScreen({
             .maybeSingle(),
           supabase
             .from("lobbies")
-            .select("allow_spectator_chat")
+            .select("allow_spectator_chat, show_npc_hp")
             .eq("id", lobby.id)
             .maybeSingle(),
         ]);
         if (!active) return;
-        if (lobCfg && lobCfg.allow_spectator_chat !== undefined) {
-          setAllowSpectatorChat(Boolean(lobCfg.allow_spectator_chat));
+        if (lobCfg) {
+          if (lobCfg.allow_spectator_chat !== undefined) {
+            setAllowSpectatorChat(Boolean(lobCfg.allow_spectator_chat));
+          }
+          if (lobCfg.show_npc_hp !== undefined) {
+            setShowNpcHp(Boolean(lobCfg.show_npc_hp));
+          }
         }
         if (!data) return;
         setScene({
@@ -480,6 +486,13 @@ export default function GameScreen({
       const payload = msg.payload as { allowed?: boolean } | undefined;
       if (payload?.allowed !== undefined) {
         setAllowSpectatorChat(Boolean(payload.allowed));
+      }
+    });
+
+    canal.on("broadcast", { event: "npc_hp_visibility_update" }, (msg) => {
+      const payload = msg.payload as { visible?: boolean } | undefined;
+      if (payload?.visible !== undefined) {
+        setShowNpcHp(Boolean(payload.visible));
       }
     });
 
@@ -544,6 +557,24 @@ export default function GameScreen({
       });
   }, [lobby.id, showToast]);
 
+  const handleToggleNpcHp = useCallback((visible: boolean) => {
+    setShowNpcHp(visible);
+    if (sceneChanRef.current) {
+      void sceneChanRef.current.send({ type: "broadcast", event: "npc_hp_visibility_update", payload: { visible } });
+    }
+    void supabase
+      .from("lobbies")
+      .update({ show_npc_hp: visible })
+      .eq("id", lobby.id)
+      .then(({ error }) => {
+        if (error) {
+          showToast("Erro ao salvar visibilidade de vida dos NPCs.", "error");
+        } else {
+          showToast(visible ? "❤️ Vida de NPCs visível no Mapa e no Combate." : "🕵️ Vida de NPCs ocultada dos jogadores.", "info");
+        }
+      });
+  }, [lobby.id, showToast]);
+
   const SIDE_TABS: ReadonlyArray<[string, string, string]> = isMestre
     ? [["dados", "🎲", "Dados"], ["combate", "⚔️", "Combate"], ["grupo", "📜", "Grupo"], ["diario", "📖", "Diário"], ["sessao", "👥", "Sessão"]]
     : isEsp
@@ -571,7 +602,7 @@ export default function GameScreen({
   const contRef = useRef<HTMLDivElement | null>(null);
   const fileRef = useRef<HTMLInputElement | null>(null);
 
-  const cv = useCanvas(lobby.id, isMestre, isEsp, user.username, isCanvasVisible, { bgRef, drawRef, fgRef, contRef }, showToast);
+  const cv = useCanvas(lobby.id, isMestre, isEsp, showNpcHp, user.username, isCanvasVisible, { bgRef, drawRef, fgRef, contRef }, showToast);
   const { setColor } = cv;
   const rollChannel = useRollChannel(lobby.id, user.id, user.username, isMestre, activeChar?.name);
   const combatChannel = useCombatChannel(lobby.id, isMestre, user.username, showToast);
@@ -773,6 +804,7 @@ export default function GameScreen({
           onSendPlayerInit={combatChannel.sendPlayerInit}
           isMestre={isMestre}
           isEsp={isEsp}
+          showNpcHp={showNpcHp}
           username={user.username}
           activeChar={activeChar}
           members={members}
@@ -805,7 +837,9 @@ export default function GameScreen({
           members={members}
           isAnotherMasterActive={isAnotherMasterActive}
           allowSpectatorChat={allowSpectatorChat}
+          showNpcHp={showNpcHp}
           onToggleSpectatorChat={isMestre ? handleToggleSpectatorChat : undefined}
+          onToggleNpcHp={isMestre ? handleToggleNpcHp : undefined}
           onSwitchRole={handleSwitchRoleInsideGame}
           onLeave={onLeave}
         />

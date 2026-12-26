@@ -1122,4 +1122,8 @@ alter policy "roll_logs_select_visible" on public.roll_logs
     )
   );
 
+-- 18. V4.3: Controle do Mestre sobre visibilidade da vida de NPCs/monstros (Mapa + Combate)
+alter table public.lobbies
+  add column if not exists show_npc_hp boolean not null default false;
+
 commit;

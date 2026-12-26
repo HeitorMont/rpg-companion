@@ -99,7 +99,17 @@ const CharacterList = memo(function CharacterList({ chars, member, user, isMestr
                   <div style={{ display: "flex", flexDirection: "column", gap: "4px", minWidth: "38px" }}>
                     <button title="Editar" onClick={() => onEditChar(c)} style={{ background: "#111827", color: "#94a3b8", border: "1px solid #374151", borderRadius: "6px", padding: "5px 7px", cursor: "pointer", fontSize: "12px" }}>✏️</button>
                     <button title="Exportar JSON" onClick={() => { exportCharacterJson(c); showToast(`Ficha de ${c.name} exportada!`, "success"); }} style={{ background: "#111827", color: "#60a5fa", border: "1px solid #1e40af", borderRadius: "6px", padding: "5px 7px", cursor: "pointer", fontSize: "12px" }}>📤</button>
-                    <button title="Deletar" onClick={() => setDelC(c.id)} style={{ background: "#111827", color: "#ef4444", border: "1px solid #ef4444", borderRadius: "6px", padding: "5px 7px", cursor: "pointer", fontSize: "12px" }}>🗑️</button>
+                    <button
+                      title={member.charId === c.id ? "Troque de herói na aba Sessão antes de deletar o personagem ativo" : "Deletar"}
+                      onClick={() => {
+                        if (member.charId === c.id) {
+                          showToast("Troque de herói na aba Sessão (ou saia da mesa) antes de deletar o personagem ativo.", "warning");
+                          return;
+                        }
+                        setDelC(c.id);
+                      }}
+                      style={{ background: "#111827", color: member.charId === c.id ? "#64748b" : "#ef4444", border: `1px solid ${member.charId === c.id ? "#334155" : "#ef4444"}`, borderRadius: "6px", padding: "5px 7px", cursor: member.charId === c.id ? "not-allowed" : "pointer", fontSize: "12px", opacity: member.charId === c.id ? 0.5 : 1 }}
+                    >🗑️</button>
                   </div>
                 )}
               </div>

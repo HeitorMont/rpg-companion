@@ -329,7 +329,7 @@ export default function LobbyBrowser({
   const loadLobbiesData = useCallback(async () => {
     const { data, error } = await supabase
       .from("lobbies")
-      .select("id, name, owner_id, owner_user_id, is_public, created_at, system_name, description, allow_spectator_chat")
+      .select("id, name, owner_id, owner_user_id, is_public, created_at, system_name, description, allow_spectator_chat, show_npc_hp")
       .order("created_at", { ascending: false });
     if (error) throw error;
     if (!data) return null;
@@ -344,6 +344,7 @@ export default function LobbyBrowser({
       systemName: l.system_name || "Sistema Próprio",
       description: l.description || "",
       allowSpectatorChat: Boolean(l.allow_spectator_chat),
+      showNpcHp: Boolean(l.show_npc_hp),
     }));
 
     const ids = mapped.map(l => l.id);
