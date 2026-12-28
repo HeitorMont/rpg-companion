@@ -22,9 +22,10 @@ import {
   clampCamera,
   getPinchCenter,
   getPinchDistance,
-  isOverResizeHandle,
+  getResizeHandleAt,
   renderCanvasFrame,
 } from "../utils/canvasRender";
+import type { ResizeCorner } from "../utils/canvasRender";
 
 const mkId = () => Math.random().toString(36).slice(2) + Date.now().toString(36);
 const EMPTY_IDS: string[] = [];
@@ -96,6 +97,7 @@ export function useCanvas(
   const [zoom, setZoom] = useState(1);
   const [panX, setPanX] = useState(0);
   const [panY, setPanY] = useState(0);
+  const [hoverResizeCorner, setHoverResizeCorner] = useState<ResizeCorner | null>(null);
 
   const playerAllowedTool = !isEsp && (BASE_PLAYER_TOOLS.includes(tool) || (allowPlayerTokenMove && tool === "select"));
   const activeTool: CanvasTool = isEsp ? "pan" : (!isMestre && !playerAllowedTool ? "pan" : tool);
@@ -110,8 +112,11 @@ export function useCanvas(
 
   const resizingImg = useRef<{
     id: string;
+    corner: ResizeCorner;
     startMouseX: number;
     startMouseY: number;
+    startX: number;
+    startY: number;
     startW: number;
     startH: number;
   } | null>(null);
@@ -543,6 +548,43 @@ export function useCanvas(
     setImages(prev => prev.map(img => (selectedIds.includes(img.id) ? { ...img, ...patch } : img)));
   }, []);
 
+  const reorderSelectedImages = useCallback((direction: "up" | "down") => {
+    const selectedIds = selImgRef.current;
+    if (selectedIds.length === 0) return;
+
+    setImages(prev => {
+      const next = [...prev];
+      const isMapLayer = (img: ImageObj) => img.layer === "map";
+
+      for (const targetIsMap of [true, false]) {
+        const layerIndices: number[] = [];
+        next.forEach((img, idx) => {
+          if (isMapLayer(img) === targetIsMap) layerIndices.push(idx);
+        });
+
+        if (direction === "up") {
+          for (let k = layerIndices.length - 2; k >= 0; k--) {
+            const curIdx = layerIndices[k];
+            const nextIdx = layerIndices[k + 1];
+            if (selectedIds.includes(next[curIdx].id) && !selectedIds.includes(next[nextIdx].id)) {
+              [next[curIdx], next[nextIdx]] = [next[nextIdx], next[curIdx]];
+            }
+          }
+        } else {
+          for (let k = 1; k < layerIndices.length; k++) {
+            const curIdx = layerIndices[k];
+            const prevIdx = layerIndices[k - 1];
+            if (selectedIds.includes(next[curIdx].id) && !selectedIds.includes(next[prevIdx].id)) {
+              [next[curIdx], next[prevIdx]] = [next[prevIdx], next[curIdx]];
+            }
+          }
+        }
+      }
+
+      return next;
+    });
+  }, []);
+
   const cloneSelectedImages = useCallback(() => {
     const selectedIds = selImgRef.current;
     if (selectedIds.length === 0) return;
@@ -911,15 +953,22 @@ export function useCanvas(
         : imagesRef.current;
 
       for (const img of [...selectableImages].reverse()) {
-        if (selImgRef.current.includes(img.id) && isOverResizeHandle(p.x, p.y, img, zoomRef.current)) {
-          resizingImg.current = {
-            id: img.id,
-            startMouseX: p.x,
-            startMouseY: p.y,
-            startW: img.w,
-            startH: img.h,
-          };
-          return;
+        if (selImgRef.current.includes(img.id)) {
+          const corner = getResizeHandleAt(p.x, p.y, img, zoomRef.current);
+          if (corner) {
+            resizingImg.current = {
+              id: img.id,
+              corner,
+              startMouseX: p.x,
+              startMouseY: p.y,
+              startX: img.x,
+              startY: img.y,
+              startW: img.w,
+              startH: img.h,
+            };
+            setHoverResizeCorner(corner);
+            return;
+          }
         }
       }
 
@@ -1044,23 +1093,45 @@ export function useCanvas(
 
     if (toolRef.current === "select") {
       if (resizingImg.current) {
-        const { id, startMouseX, startMouseY, startW, startH } = resizingImg.current;
+        const { id, corner, startMouseX, startMouseY, startX, startY, startW, startH } = resizingImg.current;
         const dx = p.x - startMouseX;
         const dy = p.y - startMouseY;
         const freeStretch = !isTouchEvent(e) && e.shiftKey;
-        const aspect = startH > 0 ? startW / startH : 1;
+        const isLeft = corner === "nw" || corner === "sw";
+        const isTop = corner === "nw" || corner === "ne";
+        const anchorX = isLeft ? startX + startW : startX;
+        const anchorY = isTop ? startY + startH : startY;
+        const maxW = isLeft ? anchorX : MUNDO_W - anchorX;
+        const maxH = isTop ? anchorY : MUNDO_H - anchorY;
+        const rawW = isLeft ? startW - dx : startW + dx;
+        const rawH = isTop ? startH - dy : startH + dy;
 
-        setImages(prev => prev.map(img => {
-          if (img.id !== id) return img;
-          let newW = Math.max(24, Math.min(startW + dx, MUNDO_W - img.x));
-          const newH = freeStretch
-            ? Math.max(24, Math.min(startH + dy, MUNDO_H - img.y))
-            : Math.max(24, Math.min(newW / aspect, MUNDO_H - img.y));
-          if (!freeStretch) {
-            newW = Math.min(newH * aspect, MUNDO_W - img.x);
-          }
-          return { ...img, w: Math.round(newW), h: Math.round(newH) };
-        }));
+        let newW: number;
+        let newH: number;
+        if (freeStretch) {
+          newW = Math.max(24, Math.min(rawW, maxW));
+          newH = Math.max(24, Math.min(rawH, maxH));
+        } else {
+          const safeStartW = Math.max(1, startW);
+          const safeStartH = Math.max(1, startH);
+          const scaleW = rawW / safeStartW;
+          const scaleH = rawH / safeStartH;
+          const rawScale = Math.abs(scaleW - 1) >= Math.abs(scaleH - 1) ? scaleW : scaleH;
+          const minScale = Math.max(24 / safeStartW, 24 / safeStartH);
+          const maxScale = Math.min(maxW / safeStartW, maxH / safeStartH);
+          const scale = Math.max(minScale, Math.min(rawScale, maxScale));
+          newW = safeStartW * scale;
+          newH = safeStartH * scale;
+        }
+
+        const nextW = Math.round(newW);
+        const nextH = Math.round(newH);
+        const nextX = Math.round(isLeft ? anchorX - nextW : anchorX);
+        const nextY = Math.round(isTop ? anchorY - nextH : anchorY);
+
+        setImages(prev => prev.map(img => (
+          img.id === id ? { ...img, x: nextX, y: nextY, w: nextW, h: nextH } : img
+        )));
         return;
       }
 
@@ -1095,6 +1166,20 @@ export function useCanvas(
           w: Math.abs(cx - startX),
           h: Math.abs(cy - startY),
         });
+      } else if (!isTouchEvent(e) && selImgRef.current.length > 0) {
+        const selectableImages = mapLockedRef.current
+          ? imagesRef.current.filter(img => img.layer !== "map")
+          : imagesRef.current;
+        let foundCorner: ResizeCorner | null = null;
+        for (const img of [...selectableImages].reverse()) {
+          if (selImgRef.current.includes(img.id)) {
+            const c = getResizeHandleAt(p.x, p.y, img, zoomRef.current);
+            if (c) { foundCorner = c; break; }
+          }
+        }
+        setHoverResizeCorner(prev => (prev === foundCorner ? prev : foundCorner));
+      } else {
+        setHoverResizeCorner(prev => (prev === null ? prev : null));
       }
       return;
     }
@@ -1278,6 +1363,7 @@ export function useCanvas(
     revealAllFog,
     deleteSelectedImages,
     updateSelectedImages,
+    reorderSelectedImages,
     cloneSelectedImages,
     libraryItems,
     loadLibrary,
@@ -1286,6 +1372,10 @@ export function useCanvas(
     exportCanvasPng,
     undoLastStroke,
     canUndo: activeTool === "fog_reveal" || activeTool === "fog_hide" ? fogReveals.length > 0 : linhas.length > 0,
+    resizeCursor:
+      activeTool === "select" && hoverResizeCorner
+        ? (hoverResizeCorner === "nw" || hoverResizeCorner === "se" ? "nwse-resize" : "nesw-resize")
+        : null,
     pingsCount: pings.length,
     simulatePing,
   };

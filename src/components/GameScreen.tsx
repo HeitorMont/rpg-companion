@@ -202,9 +202,12 @@ const CanvasToolbar = memo(function CanvasToolbar({
       {isMestre && hasSelection && (
         <div style={{ position: "absolute", bottom: "74px", left: "50%", transform: "translateX(-50%)", background: "#1e293b", border: "1px solid #334155", borderRadius: "12px", padding: "6px 10px", display: "flex", alignItems: "center", gap: "6px", zIndex: 25, boxShadow: "0 4px 20px rgba(0,0,0,.55)", flexWrap: "wrap", maxWidth: "calc(100% - 24px)", justifyContent: "center" }}>
           <span style={{ fontSize: "11px", color: "#64748b", fontWeight: "bold", paddingRight: "4px", borderRight: "1px solid #334155" }}>{cv.selImg.length} SEL</span>
-          <button onClick={() => cv.updateSelectedImages({ layer: "token" })} style={{ padding: "5px 9px", borderRadius: "8px", border: "1px solid #60a5fa33", background: "#1e3a5f", color: "#60a5fa", cursor: "pointer", fontSize: "12px", fontWeight: "bold" }}>⬆️ Frente</button>
-          <button onClick={() => cv.updateSelectedImages({ layer: "map" })} style={{ padding: "5px 9px", borderRadius: "8px", border: "1px solid #f59e0b33", background: "#422006", color: "#f59e0b", cursor: "pointer", fontSize: "12px", fontWeight: "bold" }}>⬇️ Fundo</button>
-          <button onClick={cv.cloneSelectedImages} title="Duplicar (Ctrl+D)" style={{ padding: "5px 9px", borderRadius: "8px", border: "1px solid #22c55e33", background: "#14532d", color: "#4ade80", cursor: "pointer", fontSize: "12px", fontWeight: "bold" }}>📋 Clonar</button>
+          <button {...tipProps("Mover para camada da Frente (Tokens)")} onClick={() => cv.updateSelectedImages({ layer: "token" })} style={{ padding: "5px 9px", borderRadius: "8px", border: "1px solid #60a5fa33", background: "#1e3a5f", color: "#60a5fa", cursor: "pointer", fontSize: "12px", fontWeight: "bold" }}>⬆️ Frente</button>
+          <button {...tipProps("Mover para camada do Fundo (Mapas)")} onClick={() => cv.updateSelectedImages({ layer: "map" })} style={{ padding: "5px 9px", borderRadius: "8px", border: "1px solid #f59e0b33", background: "#422006", color: "#f59e0b", cursor: "pointer", fontSize: "12px", fontWeight: "bold" }}>⬇️ Fundo</button>
+          <div style={{ width: "1px", height: "20px", background: "#334155" }} />
+          <button {...tipProps("Trazer 1 nível acima", "Mesma camada", "#cbd5e1")} onClick={() => cv.reorderSelectedImages("up")} style={{ padding: "5px 8px", borderRadius: "8px", border: "1px solid #475569", background: "#0f172a", color: "#e2e8f0", cursor: "pointer", fontSize: "12px", fontWeight: "bold" }}>▲ Acima</button>
+          <button {...tipProps("Enviar 1 nível abaixo", "Mesma camada", "#cbd5e1")} onClick={() => cv.reorderSelectedImages("down")} style={{ padding: "5px 8px", borderRadius: "8px", border: "1px solid #475569", background: "#0f172a", color: "#e2e8f0", cursor: "pointer", fontSize: "12px", fontWeight: "bold" }}>▼ Abaixo</button>
+          <button {...tipProps("Duplicar seleção", "Ctrl+D", "#4ade80")} onClick={cv.cloneSelectedImages} style={{ padding: "5px 9px", borderRadius: "8px", border: "1px solid #22c55e33", background: "#14532d", color: "#4ade80", cursor: "pointer", fontSize: "12px", fontWeight: "bold" }}>📋 Clonar</button>
           {singleToken && singleToken.layer !== "map" && (
             <button
               onClick={() => setOpenPop(openPop === "token" ? null : "token")}
@@ -955,7 +958,7 @@ export default function GameScreen({
     cv.tool === "pan"
       ? "grab"
       : cv.tool === "select"
-        ? "default"
+        ? (cv.resizeCursor || "default")
         : HIGH_CONTRAST_CROSSHAIR_CURSOR;
 
   const isBrushTool =

@@ -60,19 +60,27 @@ export const clampCamera = (
   };
 };
 
-export const isOverResizeHandle = (
+export type ResizeCorner = "nw" | "ne" | "sw" | "se";
+
+export const getResizeHandleAt = (
   px: number,
   py: number,
   img: ImageObj,
   zoom: number,
-): boolean => {
-  const hs = HANDLE_HIT_PX / zoom;
-  return (
-    px >= img.x + img.w - hs &&
-    px <= img.x + img.w + hs * 0.5 &&
-    py >= img.y + img.h - hs &&
-    py <= img.y + img.h + hs * 0.5
-  );
+): ResizeCorner | null => {
+  const hitRadius = (HANDLE_HIT_PX * 0.78) / zoom;
+  const corners: ReadonlyArray<{ corner: ResizeCorner; x: number; y: number }> = [
+    { corner: "se", x: img.x + img.w, y: img.y + img.h },
+    { corner: "nw", x: img.x, y: img.y },
+    { corner: "ne", x: img.x + img.w, y: img.y },
+    { corner: "sw", x: img.x, y: img.y + img.h },
+  ];
+  for (const c of corners) {
+    if (Math.hypot(px - c.x, py - c.y) <= hitRadius) {
+      return c.corner;
+    }
+  }
+  return null;
 };
 
 export interface CanvasRenderParams {
@@ -468,71 +476,82 @@ export function renderCanvasFrame({
     }
   });
 
-  // Seleção e alças de redimensionamento do Mestre
+  // Seleção e alças de redimensionamento do Mestre (visual limpo nos 4 cantos)
   if (isMestre && tool === "select") {
     images.forEach(img => {
       if (selImg.includes(img.id)) {
         const isMap = img.layer === "map";
-        const corCamada = isMap ? "#f59e0b" : "#3b82f6";
-        const textoLabel = isMap ? "🗺️ Fundo" : "♟️ Frente";
+        const corCamada = isMap ? "#fbbf24" : "#60a5fa";
+        const textoLabel = isMap ? "Fundo" : "Frente";
 
-        fgCtx.strokeStyle = corCamada;
-        fgCtx.lineWidth = 3 / zoom;
-        fgCtx.strokeRect(img.x, img.y, img.w, img.h);
-
+        // Contorno duplo discreto (sombra escura + linha fina colorida) visível em qualquer mapa
         fgCtx.save();
-        fgCtx.fillStyle = corCamada;
-        const fontSize = 11 / zoom;
-        fgCtx.font = `bold ${fontSize}px 'Inter', 'Segoe UI', sans-serif`;
+        fgCtx.strokeStyle = "rgba(2, 6, 23, 0.65)";
+        fgCtx.lineWidth = 3.5 / zoom;
+        fgCtx.strokeRect(img.x, img.y, img.w, img.h);
+        fgCtx.strokeStyle = corCamada;
+        fgCtx.lineWidth = 1.6 / zoom;
+        fgCtx.strokeRect(img.x, img.y, img.w, img.h);
+        fgCtx.restore();
+
+        // Pílula discreta arredondada no topo esquerdo
+        fgCtx.save();
+        const fontSize = 10.5 / zoom;
+        fgCtx.font = `600 ${fontSize}px 'Inter', 'Segoe UI', sans-serif`;
+        const dotR = 3 / zoom;
+        const padX = 7 / zoom;
+        const gap = 5 / zoom;
         const txtWidth = fgCtx.measureText(textoLabel).width;
         const badgeH = 18 / zoom;
-        const badgeW = txtWidth + 12 / zoom;
+        const badgeW = padX + dotR * 2 + gap + txtWidth + padX;
         const badgeX = img.x;
-        const badgeY = img.y - badgeH - 3 / zoom;
-        fgCtx.fillRect(badgeX, badgeY, badgeW, badgeH);
-        fgCtx.fillStyle = "#ffffff";
-        fgCtx.textBaseline = "middle";
-        fgCtx.fillText(textoLabel, badgeX + 6 / zoom, badgeY + badgeH / 2);
-        fgCtx.restore();
+        const badgeY = img.y - badgeH - 7 / zoom;
+        const radius = 6 / zoom;
 
-        const hv = HANDLE_VISUAL_PX / zoom;
-        const handleX = img.x + img.w - hv;
-        const handleY = img.y + img.h - hv;
-
-        fgCtx.save();
-        fgCtx.shadowColor = "rgba(0,0,0,0.5)";
-        fgCtx.shadowBlur = 4 / zoom;
-        fgCtx.fillStyle = "#ffffff";
-        fgCtx.fillRect(handleX, handleY, hv * 2, hv * 2);
-        fgCtx.strokeStyle = corCamada;
-        fgCtx.lineWidth = 2 / zoom;
-        fgCtx.strokeRect(handleX, handleY, hv * 2, hv * 2);
-
-        fgCtx.fillStyle = corCamada;
-        const arrowSize = hv * 0.9;
-        const cx = handleX + hv;
-        const cy = handleY + hv;
+        fgCtx.shadowColor = "rgba(0, 0, 0, 0.45)";
+        fgCtx.shadowBlur = 6 / zoom;
+        fgCtx.fillStyle = "rgba(15, 23, 42, 0.88)";
         fgCtx.beginPath();
-        fgCtx.moveTo(cx + arrowSize * 0.15, cy + arrowSize * 0.15);
-        fgCtx.lineTo(cx + arrowSize, cy + arrowSize * 0.15);
-        fgCtx.lineTo(cx + arrowSize * 0.15, cy + arrowSize);
-        fgCtx.closePath();
+        fgCtx.roundRect(badgeX, badgeY, badgeW, badgeH, radius);
         fgCtx.fill();
+        fgCtx.shadowBlur = 0;
+        fgCtx.strokeStyle = isMap ? "rgba(251, 191, 36, 0.55)" : "rgba(96, 165, 250, 0.55)";
+        fgCtx.lineWidth = 1 / zoom;
+        fgCtx.stroke();
+
+        // Pontinho indicador de camada
+        fgCtx.beginPath();
+        fgCtx.arc(badgeX + padX + dotR, badgeY + badgeH / 2, dotR, 0, Math.PI * 2);
+        fgCtx.fillStyle = corCamada;
+        fgCtx.fill();
+
+        fgCtx.fillStyle = "#e2e8f0";
+        fgCtx.textBaseline = "middle";
+        fgCtx.textAlign = "left";
+        fgCtx.fillText(textoLabel, badgeX + padX + dotR * 2 + gap, badgeY + badgeH / 2);
         fgCtx.restore();
 
-        const smallH = (HANDLE_VISUAL_PX * 0.65) / zoom;
+        // 4 alças circulares minimalistas (todos os 4 cantos redimensionáveis)
+        const handleR = 5.5 / zoom;
         const corners = [
-          { x: img.x - smallH, y: img.y - smallH },
-          { x: img.x + img.w - smallH, y: img.y - smallH },
-          { x: img.x - smallH, y: img.y + img.h - smallH },
+          { x: img.x, y: img.y },
+          { x: img.x + img.w, y: img.y },
+          { x: img.x, y: img.y + img.h },
+          { x: img.x + img.w, y: img.y + img.h },
         ];
+        fgCtx.save();
+        fgCtx.shadowColor = "rgba(0, 0, 0, 0.5)";
+        fgCtx.shadowBlur = 4 / zoom;
         corners.forEach(corner => {
+          fgCtx.beginPath();
+          fgCtx.arc(corner.x, corner.y, handleR, 0, Math.PI * 2);
           fgCtx.fillStyle = "#ffffff";
-          fgCtx.fillRect(corner.x, corner.y, smallH * 2, smallH * 2);
+          fgCtx.fill();
           fgCtx.strokeStyle = corCamada;
-          fgCtx.lineWidth = 1.5 / zoom;
-          fgCtx.strokeRect(corner.x, corner.y, smallH * 2, smallH * 2);
+          fgCtx.lineWidth = 1.8 / zoom;
+          fgCtx.stroke();
         });
+        fgCtx.restore();
       }
     });
   }
